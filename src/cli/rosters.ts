@@ -44,7 +44,7 @@ function teamSection(t: Team, n: number): string {
   });
   lines.push("", "### 투수진", "");
   lines.push("| 역할 | 이름 | 구속 | 제구 | 구위 | 변화구 | 체력 | 위기관리 | 구종 비중 |", "|---|---|---|---|---|---|---|---|---|");
-  lines.push(pitcherRow("선발", t.starter));
+  t.rotation.forEach((p, i) => lines.push(pitcherRow(`${i + 1}선발`, p)));
   t.relievers.forEach((r, i) => lines.push(pitcherRow(`불펜${i + 1}`, r)));
   lines.push(pitcherRow("마무리", t.closer));
   lines.push("");
@@ -64,17 +64,17 @@ out.push(
   "- 선수 이름과 능력치는 **시험용 샘플**입니다. 실제 선수단은 따로 정해 교체합니다.",
   "- 이름은 한국식 성과 이름을 무작위로 조합한 것이라 **실존 인물과 우연히 같을 수 있습니다**. 널리 알려진 이름은 제외했지만 완전한 확인은 아니므로 확정 전에 직접 검토해 주세요.",
   "- 능력치는 0~100 척도이고 50이 평균 수준입니다. 송구와 위기관리는 엔진 v0.1에서 아직 쓰이지 않습니다.",
-  "- 엔진이 쓰는 **최소 구성(구단당 15명)** 입니다. 타자 9명(지명타자 포함), 선발 1명, 불펜 4명, 마무리 1명이며 5선발 로테이션, 벤치, 포지션별 수비 배치는 아직 반영되지 않았습니다.",
+  "- 엔진이 쓰는 **최소 구성(구단당 19명)** 입니다. 타자 9명(지명타자 포함), 선발 5명(5선발 로테이션), 불펜 4명, 마무리 1명이며 벤치와 포지션별 수비 배치는 아직 반영되지 않았습니다.",
   "- 타순은 출루·장타 능력이 좋은 순서로 자동 정렬했습니다.",
   "",
 );
 
 out.push("## 구단 요약", "");
-out.push("| # | 구단 | ID | 타선 컨택 | 타선 파워 | 타선 선구안 | 선발 구속 | 선발 제구 | 선발 체력 |", "|---|---|---|---|---|---|---|---|---|");
+out.push("| # | 구단 | ID | 타선 컨택 | 타선 파워 | 타선 선구안 | 선발진 구속 | 선발진 제구 | 선발진 체력 |", "|---|---|---|---|---|---|---|---|---|");
 league.forEach((t, i) => {
-  const s = t.starter.abilities;
+  const sp = (k: "velocity" | "control" | "stamina") => f1(avg(t.rotation.map((p) => p.abilities[k])));
   out.push(
-    `| ${i + 1} | ${t.name} | ${t.id} | ${f1(avg(t.lineup.map((b) => b.abilities.contact)))} | ${f1(avg(t.lineup.map((b) => b.abilities.power)))} | ${f1(avg(t.lineup.map((b) => b.abilities.eye)))} | ${s.velocity} | ${s.control} | ${s.stamina} |`,
+    `| ${i + 1} | ${t.name} | ${t.id} | ${f1(avg(t.lineup.map((b) => b.abilities.contact)))} | ${f1(avg(t.lineup.map((b) => b.abilities.power)))} | ${f1(avg(t.lineup.map((b) => b.abilities.eye)))} | ${sp("velocity")} | ${sp("control")} | ${sp("stamina")} |`,
   );
 });
 out.push("");

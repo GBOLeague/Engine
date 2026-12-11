@@ -16,6 +16,9 @@ export const TEAM_NAMES = [
 
 /** 구단당 선수 수: 타자 9 + 선발 1 + 불펜 4 + 마무리 1 */
 export const PLAYERS_PER_TEAM = 15;
+/** 선발 로테이션 인원. 1선발은 기본 15명 안에 있고, 2~5선발이 추가로 생성된다 (기존 선수의 이름·능력치는 그대로) */
+export const ROTATION_SIZE = 5;
+const EXTRA_STARTERS = ROTATION_SIZE - 1;
 
 const SURNAMES: ReadonlyArray<readonly [string, number]> = [
   ["김", 21], ["이", 14], ["박", 8], ["최", 5], ["정", 5], ["강", 3], ["조", 3], ["윤", 3], ["장", 3], ["임", 2],
@@ -118,10 +121,11 @@ export function generateTeam(leagueSeed: string, index: number, teamCount = TEAM
   const tag = `T${String(index + 1).padStart(2, "0")}`;
   const name = TEAM_NAMES[index % TEAM_NAMES.length];
   const strength = rng.normal(0, 2.5); // 구단 전력 편차
-  const names = generateNames(leagueSeed, Math.max(teamCount, index + 1) * PLAYERS_PER_TEAM).slice(
-    index * PLAYERS_PER_TEAM,
-    (index + 1) * PLAYERS_PER_TEAM,
-  );
+  const teams = Math.max(teamCount, index + 1);
+  const allNames = generateNames(leagueSeed, teams * (PLAYERS_PER_TEAM + EXTRA_STARTERS));
+  const names = allNames.slice(index * PLAYERS_PER_TEAM, (index + 1) * PLAYERS_PER_TEAM);
+  // 2~5선발의 이름은 기본 선수 이름 뒤쪽에서 구단별로 이어 받는다 (기존 선수 이름이 바뀌지 않도록)
+  const extraNames = allNames.slice(teams * PLAYERS_PER_TEAM + index * EXTRA_STARTERS, teams * PLAYERS_PER_TEAM + (index + 1) * EXTRA_STARTERS);
 
   const batters = Array.from({ length: 9 }, (_, i) =>
     makeBatter(rng, `${tag}-B${i + 1}`, names[i], strength),
@@ -133,16 +137,22 @@ export function generateTeam(leagueSeed: string, index: number, teamCount = TEAM
       (a.abilities.contact + a.abilities.eye + a.abilities.power * 0.5),
   );
 
-  return {
-    id: tag,
-    name,
-    lineup: batters,
-    starter: makePitcher(rng, `${tag}-SP`, names[9], strength, "SP"),
-    relievers: Array.from({ length: 4 }, (_, i) =>
-      makePitcher(rng, `${tag}-RP${i + 1}`, names[10 + i], strength, "RP"),
-    ),
-    closer: makePitcher(rng, `${tag}-CL`, names[14], strength, "CL"),
-  };
+  const starter = makePitcher(rng, `${tag}-SP`, names[9], strength, "SP");
+  const relievers = Array.from({ length: 4 }, (_, i) =>
+    makePitcher(rng, `${tag}-RP${i + 1}`, names[10 + i], strength, "RP"),
+  );
+  const closer = makePitcher(rng, `${tag}-CL`, names[14], strength, "CL");
+  // 2~5선발은 마지막에 뽑아 기존 선수의 능력치 추출 순서를 바꾸지 않는다
+  const rest = Array.from({ length: EXTRA_STARTERS }, (_, i) =>
+    makePitcher(rng, `${tag}-SP${i + 2}`, extraNames[i], strength, "SP"),
+  );
+
+  return { id: tag, name, lineup: batters, rotation: [starter, ...rest], starter, relievers, closer };
+}
+
+/** 구단의 n번째 경기(0부터)에 등판할 선발. 5경기마다 로테이션이 한 바퀴 돈다. */
+export function rotationStarter(team: Team, teamGameIndex: number): Pitcher {
+  return team.rotation[((teamGameIndex % team.rotation.length) + team.rotation.length) % team.rotation.length];
 }
 
 export function generateLeague(leagueSeed: string, count = 10): Team[] {
