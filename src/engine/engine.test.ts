@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { generateLeague, generateNames, TEAM_NAMES } from "./teams.ts";
+import { generateLeague, generateNames, rotationStarter, TEAM_NAMES } from "./teams.ts";
 import { runGame } from "./game.ts";
 import { validateGame } from "./validateGame.ts";
 import { deriveBoxScore } from "./stats.ts";
@@ -467,6 +467,31 @@ test("희귀 플레이: 인정 2루타·장내 홈런·삼중살이 규칙대로
     }
   }
   assert.ok(count.grd > 0 && count.ipHr > 0 && count.tp > 0, JSON.stringify(count));
+});
+
+test("선발 5인 로테이션: 구성·순환·지정 선발 등판", () => {
+  const allIds = new Set<string>();
+  const allNames = new Set<string>();
+  for (const t of league) {
+    assert.equal(t.rotation.length, 5);
+    assert.equal(t.rotation[0].id, t.starter.id);
+    for (const p of [...t.lineup, ...t.rotation, ...t.relievers, t.closer]) { allIds.add(p.id); allNames.add(p.name); }
+    // 5경기마다 한 바퀴
+    assert.equal(rotationStarter(t, 0).id, t.rotation[0].id);
+    assert.equal(rotationStarter(t, 7).id, t.rotation[2].id);
+    assert.equal(rotationStarter(t, -1).id, t.rotation[4].id);
+  }
+  assert.equal(allIds.size, league.length * 19);
+  assert.equal(allNames.size, league.length * 19, "리그 전체에서 이름이 겹치지 않아야 한다");
+
+  const away = league[2], home = league[5];
+  const g = runGame({ gameId: "R1", seed: "rot-1", date: "2027-03-02", stadiumId: "S", away, home, awayStarter: away.rotation[3], homeStarter: home.rotation[1] });
+  assert.deepEqual(validateGame(g), []);
+  const top = g.atBats.find((ab) => ab.pitches[0].situation.half === "TOP")!;
+  const bottom = g.atBats.find((ab) => ab.pitches[0].situation.half === "BOTTOM")!;
+  assert.equal(top.pitcherId, home.rotation[1].id); // 원정 공격 때 홈 선발이 던진다
+  assert.equal(bottom.pitcherId, away.rotation[3].id);
+  assert.throws(() => runGame({ gameId: "R2", seed: "x", date: "2027-03-02", stadiumId: "S", away, home, awayStarter: home.rotation[0] }), /로테이션에 없는/);
 });
 
 test("고정 시드 회귀: 알고리즘이 바뀌면 이 값이 바뀐다 (시즌 중 엔진 동결 확인용)", () => {

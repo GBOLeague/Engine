@@ -27,7 +27,7 @@ export function nameMap(teams: { away: Team; home: Team }): Map<string, string> 
   const m = new Map<string, string>();
   for (const t of [teams.away, teams.home]) {
     for (const b of t.lineup) m.set(b.id, b.name);
-    for (const p of [t.starter, ...t.relievers, t.closer]) m.set(p.id, p.name);
+    for (const p of [...t.rotation, ...t.relievers, t.closer]) m.set(p.id, p.name);
   }
   return m;
 }

@@ -47,6 +47,9 @@ export interface Team {
   name: string;
   /** 타순 9명 (지명타자 포함, 투수는 타석에 서지 않음) */
   lineup: Batter[];
+  /** 선발 5인 로테이션. 1선발이 rotation[0] */
+  rotation: Pitcher[];
+  /** 1선발(= rotation[0]). 로테이션 지정이 없을 때의 기본 선발 */
   starter: Pitcher;
   /** 등판 순서대로 */
   relievers: Pitcher[];

@@ -7,7 +7,7 @@
 import { parseArgs } from "node:util";
 import { writeFileSync } from "node:fs";
 import { createRng, deriveSeed } from "../engine/rng.ts";
-import { generateLeague } from "../engine/teams.ts";
+import { generateLeague, rotationStarter } from "../engine/teams.ts";
 import { runGame } from "../engine/game.ts";
 import { validateGame } from "../engine/validateGame.ts";
 import { deriveBoxScore } from "../engine/stats.ts";
@@ -20,6 +20,8 @@ const HELP = `사용법: npm run sim -- [옵션]
   --home <1~10>       홈 팀 번호 (기본 1)
   --away <1~10>       원정 팀 번호 (기본 2)
   --league <문자열>   리그(팀·선수) 생성 시드 (기본 gbo-league-1)
+  --away-sp <1~5>     원정 선발 (로테이션 번호, 기본 1선발)
+  --home-sp <1~5>     홈 선발 (로테이션 번호, 기본 1선발)
   --pitches           투구 단위 로그까지 출력
   --quiet             로그 없이 점수표와 박스스코어만 출력
   --games <N>         N경기를 돌려 리그 통계 요약만 출력 (팀 조합은 시드에서 정해짐)
@@ -30,6 +32,8 @@ const HELP = `사용법: npm run sim -- [옵션]
 const { values } = parseArgs({
   options: {
     seed: { type: "string" },
+    "home-sp": { type: "string" },
+    "away-sp": { type: "string" },
     home: { type: "string", default: "1" },
     away: { type: "string", default: "2" },
     league: { type: "string", default: "gbo-league-1" },
@@ -71,7 +75,19 @@ function runSingle() {
     console.error("홈과 원정은 서로 다른 팀이어야 합니다.");
     process.exit(1);
   }
-  const g = runGame({ gameId: "G001", seed, date: "2027-03-02", stadiumId: "S01", home, away });
+  const pick = (t: typeof home, raw: string | undefined, label: string) => {
+    if (raw === undefined) return t.starter;
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 1 || n > t.rotation.length) {
+      console.error(`${label} 선발은 1~${t.rotation.length} 사이여야 합니다: ${raw}`);
+      process.exit(1);
+    }
+    return t.rotation[n - 1];
+  };
+  const g = runGame({
+    gameId: "G001", seed, date: "2027-03-02", stadiumId: "S01", home, away,
+    homeStarter: pick(home, values["home-sp"], "홈"), awayStarter: pick(away, values["away-sp"], "원정"),
+  });
   const teams = { away, home };
 
   console.log(`GBO 시뮬레이션  ${away.name} (원정) vs ${home.name} (홈)`);
@@ -103,13 +119,18 @@ function runBatch(n: number) {
   let rare = 0, foulOuts = 0, pk = 0, pkErr = 0, dropped = 0, sb = 0, cs = 0, wp = 0, balks = 0, sh = 0, bunts = 0;
   let pitches = 0, minutes = 0, draws = 0, homeWins = 0, failed = 0, extra = 0, changes = 0, doubles = 0, triples = 0;
   const startPitches: number[] = [];
+  const gamesPlayed = league.map(() => 0);
 
   for (let i = 0; i < n; i++) {
     const rng = createRng(deriveSeed(seed, "matchup", i));
     const a = rng.int(0, league.length - 1);
     let b = rng.int(0, league.length - 2);
     if (b >= a) b++;
-    const g = runGame({ gameId: `G${i + 1}`, seed: `${seed}-${i}`, date: "2027-03-02", stadiumId: "S01", home: league[b], away: league[a] });
+    // 구단별 경기 수에 따라 5선발이 순서대로 등판한다
+    const g = runGame({
+      gameId: `G${i + 1}`, seed: `${seed}-${i}`, date: "2027-03-02", stadiumId: "S01", home: league[b], away: league[a],
+      homeStarter: rotationStarter(league[b], gamesPlayed[b]++), awayStarter: rotationStarter(league[a], gamesPlayed[a]++),
+    });
     if (validateGame(g).length > 0) failed++;
     const box = deriveBoxScore(g);
     for (const l of [...box.batting.away, ...box.batting.home]) {
