@@ -413,7 +413,7 @@ test("파울 플라이 아웃: 마지막 투구가 포구된 파울이고 타자
 test("제구 흔들림: 주자가 쌓이거나 투구 수가 많을수록 볼넷 비율이 높아진다", () => {
   const rate = { empty: [0, 0], crowded: [0, 0], fresh: [0, 0], tired: [0, 0] };
   const tally = (k: keyof typeof rate, walk: boolean) => { rate[k][0]++; if (walk) rate[k][1]++; };
-  for (const g of sampleGames(200, "wob")) {
+  for (const g of sampleGames(600, "wob")) {
     const cnt = new Map<string, number>();
     for (const ab of g.atBats) {
       const pid = ab.pitches[0].pitcherId ?? ab.pitcherId;
@@ -494,6 +494,65 @@ test("선발 5인 로테이션: 구성·순환·지정 선발 등판", () => {
   assert.throws(() => runGame({ gameId: "R2", seed: "x", date: "2027-03-02", stadiumId: "S", away, home, awayStarter: home.rotation[0] }), /로테이션에 없는/);
 });
 
+test("포지션별 수비: 구단마다 8개 수비 위치와 지명타자가 한 명씩이고, 지명타자의 수비가 가장 낮다", () => {
+  for (const team of league) {
+    const pos = team.lineup.map((b) => b.position);
+    assert.deepEqual([...pos].map(String).sort(), ["2", "3", "4", "5", "6", "7", "8", "9", "DH"]);
+    const dh = team.lineup.find((b) => b.position === "DH")!;
+    assert.ok(team.lineup.every((b) => b.abilities.defense >= dh.abilities.defense));
+    // 유격수는 1루수보다 수비가 같거나 좋다 (수비 부담이 큰 포지션부터 배정)
+    const d = (p: number) => team.lineup.find((b) => b.position === p)!.abilities.defense;
+    assert.ok(d(6) >= d(3));
+  }
+});
+
+test("포지션별 수비: 타구를 처리하는 야수의 수비가 나쁘면 안타·실책이 늘어난다", () => {
+  const batter = league[0].lineup[2];
+  const run = (def: number) => {
+    let hits = 0, errors = 0;
+    for (let i = 0; i < 6000; i++) {
+      const r = resolveInPlay({
+        bb: { isBunt: false, directionDeg: 0, launchAngleDeg: 3, exitSpeedKmh: 125 }, batter,
+        runners: { first: null, second: null, third: null }, outs: 0, defenseAvg: 50, defenseAt: () => def,
+      }, createRng(`def-${i}`));
+      if (["SINGLE", "INFIELD_SINGLE", "DOUBLE"].includes(r.outcome)) hits++;
+      if (r.outcome === "ERROR") errors++;
+    }
+    return { hits, errors };
+  };
+  const bad = run(25), good = run(80);
+  assert.ok(bad.hits > good.hits && bad.errors > good.errors, JSON.stringify({ bad, good }));
+});
+
+test("리그 지표가 KBO 리그 합계(목표값) 근처에 있다", () => {
+  // 목표: KBO 팀 기록 합계(144경기 완주 시즌, docs/simulation-engine.md 표). 허용 범위는 표본 오차를 감안해 넉넉히 둔다.
+  // 구단 전력 편차가 있으므로 표준 샘플 리그(`gbo-league-1`)로 측정한다
+  const kbo = generateLeague("gbo-league-1");
+  const games = Array.from({ length: 400 }, (_, i) => {
+    const a = i % 10;
+    const b = (i * 3 + 1) % 10 === a ? (a + 1) % 10 : (i * 3 + 1) % 10;
+    return runGame({ gameId: `K${i}`, seed: `kbo-${i}`, date: "2027-03-02", stadiumId: "S", away: kbo[a], home: kbo[b], awayStarter: rotationStarter(kbo[a], i), homeStarter: rotationStarter(kbo[b], i) });
+  });
+  let pa = 0, ab = 0, h = 0, bb = 0, hbp = 0, so = 0, hr = 0, tb = 0, runs = 0;
+  for (const g of games) {
+    const box = deriveBoxScore(g);
+    for (const l of [...box.batting.away, ...box.batting.home]) {
+      pa += l.pa; ab += l.ab; h += l.h; bb += l.bb; hbp += l.hbp; so += l.so; hr += l.hr;
+      tb += l.h + l.doubles + 2 * l.triples + 3 * l.hr;
+    }
+    runs += g.score.away + g.score.home;
+  }
+  const tg = games.length * 2;
+  const within = (v: number, target: number, tol: number, name: string) =>
+    assert.ok(Math.abs(v - target) <= tol, `${name}: ${v.toFixed(3)} (목표 ${target} ±${tol})`);
+  within(runs / tg, 5.07, 0.35, "팀당 득점");
+  within(h / ab, 0.268, 0.012, "타율");
+  within(tb / ab, 0.404, 0.02, "장타율");
+  within(so / pa, 0.195, 0.015, "삼진율");
+  within(bb / pa, 0.094, 0.01, "볼넷율");
+  within(hr / tg, 0.95, 0.12, "팀당 홈런");
+});
+
 test("고정 시드 회귀: 알고리즘이 바뀌면 이 값이 바뀐다 (시즌 중 엔진 동결 확인용)", () => {
   const g = play("regression-fixture", 0, 1);
   // 값은 첫 실행 결과를 고정한 것이다. 엔진을 의도적으로 바꿨다면 ENGINE_VERSION을 올리고 값을 갱신한다.
@@ -502,4 +561,4 @@ test("고정 시드 회귀: 알고리즘이 바뀌면 이 값이 바뀐다 (시�
     REGRESSION_FIXTURE,
   );
 });
-const REGRESSION_FIXTURE = { away: 5, home: 0, pitches: 250, atBats: 74 };
+const REGRESSION_FIXTURE = { away: 8, home: 3, pitches: 250, atBats: 74 };
