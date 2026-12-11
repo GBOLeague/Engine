@@ -91,8 +91,8 @@ const MIN_ADVANCE: Record<HitKind, number> = { SINGLE: 1, INFIELD_SINGLE: 1, DOU
 function extraAdvanceProb(kind: HitKind, from: BaseNo, outs: number): number {
   const two = outs === 2;
   if (kind === "SINGLE") {
-    if (from === 2) return two ? 0.85 : 0.55;
-    if (from === 1) return two ? 0.4 : 0.28;
+    if (from === 2) return two ? 0.88 : 0.62;
+    if (from === 1) return two ? 0.45 : 0.33;
   } else if (kind === "INFIELD_SINGLE") {
     if (from === 2) return two ? 0.5 : 0.12;
     if (from === 1) return 0.05;

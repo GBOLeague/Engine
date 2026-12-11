@@ -86,7 +86,7 @@ export const TIMING = {
 export const RUNNING = {
   stealBase: 0.042, // 1루 주자가 투구마다 도루를 시도할 기본 확률 (주력으로 가감)
   steal3rdFactor: 0.2, // 3루 도루는 2루 도루 시도율의 이 비율
-  wildPitch: 0.011, // 볼·헛스윙 투구에서 주자가 있을 때 폭투·포일 확률
+  wildPitch: 0.015, // 볼·헛스윙 투구에서 주자가 있을 때 폭투·포일 확률
   balk: 0.0006,
   droppedThirdStrike: 0.012, // 헛스윙 삼진이 낫아웃이 될 기본 확률 (변화구는 2배, 직구계열은 1/3)
   pickoff: 0.0009, // 주자가 있을 때 투구 사이 견제사 확률 (주자 주력에 따라 가감)
@@ -128,10 +128,20 @@ export function runGame(cfg: GameConfig): GameResult {
   const batterById = new Map<string, Batter>(
     [...cfg.away.lineup, ...cfg.home.lineup].map((b) => [b.id, b]),
   );
+  // 수비 위치별 능력치: 지명타자는 수비하지 않는다. 투수(1)와 위치 정보가 없는 경우는 야수 평균을 쓴다.
+  const fielders = (t: Team) => t.lineup.filter((b) => b.position !== "DH");
   const defenseAvg: Record<Side, number> = {
-    away: avg(cfg.away.lineup.map((b) => b.abilities.defense)),
-    home: avg(cfg.home.lineup.map((b) => b.abilities.defense)),
+    away: avg(fielders(cfg.away).map((b) => b.abilities.defense)),
+    home: avg(fielders(cfg.home).map((b) => b.abilities.defense)),
   };
+  const defenseAt = (t: Team, fallback: number) => (pos: FielderPosition) =>
+    t.lineup.find((b) => b.position === pos)?.abilities.defense ?? fallback;
+  const defenseFn: Record<Side, (pos: FielderPosition) => number> = {
+    away: defenseAt(cfg.away, defenseAvg.away),
+    home: defenseAt(cfg.home, defenseAvg.home),
+  };
+  const catcherArm = (t: Team) => t.lineup.find((b) => b.position === 2)?.abilities.arm ?? 50;
+  const armBehind: Record<Side, number> = { away: catcherArm(cfg.away), home: catcherArm(cfg.home) };
 
   const score = { away: 0, home: 0 };
   const lineScore: GameResult["lineScore"] = { away: [], home: [] };
@@ -247,7 +257,7 @@ export function runGame(cfg: GameConfig): GameResult {
           if (sim.result === "IN_PLAY") {
             const res = resolveInPlay(
               {
-                bb: sim.battedBall!, batter, runners, outs: outs as 0 | 1 | 2, defenseAvg: defenseAvg[fieldSide],
+                bb: sim.battedBall!, batter, runners, outs: outs as 0 | 1 | 2, defenseAvg: defenseAvg[fieldSide], defenseAt: defenseFn[fieldSide],
                 ...(buntIntent ? { buntIntent } : {}),
               },
               rng,
@@ -327,7 +337,7 @@ export function runGame(cfg: GameConfig): GameResult {
 
           // 타석이 이어지는 투구 뒤의 주루 이벤트 (도루·폭투·포일·보크)
           const ev = runningEvent(
-            createRng(deriveSeed(pitchSeed, "running")), sim, runners, outs, batterById, defenseAvg[fieldSide], pitchNo, clock,
+            createRng(deriveSeed(pitchSeed, "running")), sim, runners, outs, batterById, armBehind[fieldSide], pitchNo, clock,
           );
           if (ev) {
             events.push(ev);
@@ -416,7 +426,7 @@ function runningEvent(
   r: Runners,
   outs: number,
   byId: Map<string, Batter>,
-  defenseAvg: number,
+  catcherArm: number,
   afterPitchNo: number,
   offsetMs: number,
 ): NonPitchEvent | null {
@@ -429,7 +439,7 @@ function runningEvent(
       const speed = byId.get(id)?.abilities.speed ?? 50;
       const pTry = Math.max(0.001, Math.min(0.1, (RUNNING.stealBase + (speed - 50) * 0.0014) * factor));
       if (!rng.chance(pTry)) return null;
-      const pSafe = Math.max(0.5, Math.min(0.92, 0.72 + (speed - 50) * 0.004 - (defenseAvg - 50) * 0.002));
+      const pSafe = Math.max(0.5, Math.min(0.92, 0.72 + (speed - 50) * 0.004 - (catcherArm - 50) * 0.003));
       const to = (from + 1) as 2 | 3;
       if (rng.chance(pSafe)) {
         return { type: "STOLEN_BASE", ...base, playerId: id, runnerMoves: [mv(id, from, to, "STOLEN_BASE")], outsAdded: 0 };

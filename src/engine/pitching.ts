@@ -95,7 +95,7 @@ export function simulatePitch(input: PitchInput, rng: Rng): SimulatedPitch {
   const speedKmh = Math.round(clamp(fastball + SPEED_OFFSET[type] + rng.normal(0, 1.7), 60, 159));
 
   // 존 안/밖 결정 (카운트에 따라 스트라이크를 던지려는 정도가 달라진다)
-  let pZone = 0.455 + (control - 50) * 0.003;
+  let pZone = 0.463 + (control - 50) * 0.003;
   if (balls === 3) pZone += 0.14;
   else if (balls >= 2 && strikes < 2) pZone += 0.05;
   if (strikes === 2 && balls < 2) pZone -= 0.07;
@@ -115,7 +115,7 @@ export function simulatePitch(input: PitchInput, rng: Rng): SimulatedPitch {
   if (!swung) {
     if (inZone) return { type, speedKmh, location, swung, ...stance, result: "STRIKE" };
     // 존 밖 공이 몸에 맞는 경우
-    if (rng.chance(0.007)) return { type, speedKmh, location, swung, ...stance, result: "HIT_BY_PITCH" };
+    if (rng.chance(0.011)) return { type, speedKmh, location, swung, ...stance, result: "HIT_BY_PITCH" };
     return { type, speedKmh, location, swung, ...stance, result: "BALL" };
   }
 
@@ -126,7 +126,7 @@ export function simulatePitch(input: PitchInput, rng: Rng): SimulatedPitch {
     : (breaking - 50) * 0.003 + (stuff - 50) * 0.0008;
   const pContact = bunting
     ? clamp((inZone ? 0.9 : 0.55) + (ba.contact - 50) * 0.003 - stuffEdge * 0.5, 0.3, 0.97)
-    : clamp((inZone ? 0.86 : 0.58) + (ba.contact - 50) * 0.0035 - stuffEdge, 0.3, 0.97);
+    : clamp((inZone ? 0.893 : 0.605) + (ba.contact - 50) * 0.0035 - stuffEdge, 0.3, 0.97);
   if (!rng.chance(pContact)) return { type, speedKmh, location, swung, ...stance, result: "SWING_MISS" };
 
   // 파울 / 인플레이

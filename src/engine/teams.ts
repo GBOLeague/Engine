@@ -6,7 +6,7 @@
 import { createRng, deriveSeed } from "./rng.ts";
 import type { Rng } from "./rng.ts";
 import type { PitchType } from "../model/atBat.ts";
-import type { Batter, Pitcher, RepertoireEntry, Team } from "./types.ts";
+import type { Batter, LineupPosition, Pitcher, RepertoireEntry, Team } from "./types.ts";
 
 /** 확정된 10개 구단 (색상 + 과일) */
 export const TEAM_NAMES = [
@@ -105,6 +105,7 @@ function makeBatter(rng: Rng, id: string, name: string, offset: number): Batter 
   return {
     id,
     name,
+    position: "DH", // 로스터 구성 때 실제 포지션을 배정한다 (assignPositions)
     abilities: {
       contact: ability(rng, 50 + offset, 9),
       power: ability(rng, 50 + offset, 10),
@@ -114,6 +115,20 @@ function makeBatter(rng: Rng, id: string, name: string, offset: number): Batter 
       arm: ability(rng, 50, 9),
     },
   };
+}
+
+/** 수비 부담이 큰 포지션부터: 유격수, 중견수, 포수, 2루수, 3루수, 우익수, 좌익수, 1루수 */
+const POSITION_PRIORITY: LineupPosition[] = [6, 8, 2, 4, 5, 9, 7, 3];
+
+/**
+ * 수비 능력치가 높은 선수부터 수비 부담이 큰 포지션을 맡기고, 가장 낮은 선수가 지명타자가 된다.
+ * 타순(배열 순서)은 바꾸지 않는다.
+ */
+function assignPositions(lineup: Batter[]) {
+  const byDefense = [...lineup].sort((a, b) => b.abilities.defense - a.abilities.defense || (a.id < b.id ? -1 : 1));
+  byDefense.forEach((b, i) => {
+    b.position = POSITION_PRIORITY[i] ?? "DH";
+  });
 }
 
 export function generateTeam(leagueSeed: string, index: number, teamCount = TEAM_NAMES.length): Team {
@@ -137,6 +152,7 @@ export function generateTeam(leagueSeed: string, index: number, teamCount = TEAM
       (a.abilities.contact + a.abilities.eye + a.abilities.power * 0.5),
   );
 
+  assignPositions(batters);
   const starter = makePitcher(rng, `${tag}-SP`, names[9], strength, "SP");
   const relievers = Array.from({ length: 4 }, (_, i) =>
     makePitcher(rng, `${tag}-RP${i + 1}`, names[10 + i], strength, "RP"),

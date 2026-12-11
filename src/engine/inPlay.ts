@@ -19,6 +19,8 @@ export interface InPlayInput {
   outs: 0 | 1 | 2;
   /** 수비하는 팀 타순 수비 능력치 평균 */
   defenseAvg: number;
+  /** 수비 위치별 수비 능력치. 없으면 defenseAvg를 모든 위치에 쓴다 */
+  defenseAt?: (pos: FielderPosition) => number;
   /** 번트 타구일 때 의도: 희생번트 시도(SAC) 또는 안타를 노린 번트(HIT) */
   buntIntent?: "SAC" | "HIT";
 }
@@ -44,7 +46,7 @@ export function estimateDistance(bb: BattedBall): number {
 }
 
 /** 방향에 따른 펜스 거리(m): 좌우 폴 99m, 중앙 122m */
-export const fenceDistance = (directionDeg: number) => 99 + 23 * (1 - Math.min(Math.abs(directionDeg), 45) / 45);
+export const fenceDistance = (directionDeg: number) => 100 + 23 * (1 - Math.min(Math.abs(directionDeg), 45) / 45);
 
 function infieldFielder(dir: number, rng: Rng): FielderPosition {
   if (dir < -28) return 5;
@@ -103,7 +105,15 @@ export function resolveInPlay(a: InPlayInput, rng: Rng): InPlayResolution {
   const kind = classifyBattedBall(bb);
   const dist = estimateDistance(bb);
   const fence = fenceDistance(bb.directionDeg);
-  const defAdj = (a.defenseAvg - 50) * 0.002;
+  const defOf = (pos: FielderPosition) => a.defenseAt?.(pos) ?? a.defenseAvg;
+  // 타구를 처리할 야수가 정해지면 그 야수의 수비 능력치로 아래 두 값을 정한다
+  let defAdj = 0;
+  let errorChance = 0.02;
+  const setResponsible = (pos: FielderPosition) => {
+    defAdj = (defOf(pos) - 50) * 0.002;
+    errorChance = clamp(0.02 - (defOf(pos) - 50) * 0.0002, 0.003, 0.05);
+    return pos;
+  };
   const speedAdj = (batter.abilities.speed - 50) * 0.001;
   const dir = bb.directionDeg;
 
@@ -139,7 +149,6 @@ export function resolveInPlay(a: InPlayInput, rng: Rng): InPlayResolution {
     }
     return hit("TRIPLE", fielder);
   };
-  const errorChance = clamp(0.02 - (a.defenseAvg - 50) * 0.0002, 0.003, 0.05);
 
   if (bb.isBunt) return resolveBunt(a, rng);
 
@@ -150,13 +159,14 @@ export function resolveInPlay(a: InPlayInput, rng: Rng): InPlayResolution {
 
   // ── 땅볼 ──
   if (kind === "GROUNDBALL") {
-    const pHit = clamp(0.195 + (bb.exitSpeedKmh - 125) * 0.0016 + speedAdj - defAdj, 0.04, 0.6);
+    const resp = setResponsible(infieldFielder(dir, rng));
+    const pHit = clamp(0.2 + (bb.exitSpeedKmh - 125) * 0.0016 + speedAdj - defAdj, 0.04, 0.6);
     if (rng.chance(pHit)) {
       if (Math.abs(dir) > 38 && bb.exitSpeedKmh > 115 && rng.chance(0.12)) return hit("DOUBLE", outfielder(dir));
-      if (rng.chance(0.28)) return hit("INFIELD_SINGLE", infieldFielder(dir, rng));
+      if (rng.chance(0.28)) return hit("INFIELD_SINGLE", resp);
       return hit("SINGLE", outfielder(dir));
     }
-    const fielder = infieldFielder(dir, rng);
+    const fielder = resp;
     if (rng.chance(errorChance)) return errorPlay(fielder);
     const f = forcedFlags(runners);
     const roll = rng.next();
@@ -170,7 +180,7 @@ export function resolveInPlay(a: InPlayInput, rng: Rng): InPlayResolution {
     }
 
     // 병살: 1루 주자가 있고 2아웃 미만
-    if (runners.first && outs < 2 && roll < 0.42) {
+    if (runners.first && outs < 2 && roll < 0.36) {
       const moves: RunnerMove[] = [mv(bid, "BATTER", "OUT", "FORCE_OUT"), mv(runners.first, 1, "OUT", "FORCE_OUT")];
       if (runners.second) moves.push(mv(runners.second, 2, 3, "BATTED_BALL"));
       if (runners.third && f.third) moves.push(mv(runners.third, 3, "HOME", "BATTED_BALL"));
@@ -181,7 +191,7 @@ export function resolveInPlay(a: InPlayInput, rng: Rng): InPlayResolution {
     }
 
     // 야수선택: 선행 강제 주자를 아웃시키고 타자는 출루
-    if (runners.first && roll < 0.67) {
+    if (runners.first && roll < 0.62) {
       const lead = f.third ? 3 : f.second ? 2 : 1;
       const leadId = lead === 3 ? runners.third! : lead === 2 ? runners.second! : runners.first;
       const moves: RunnerMove[] = [mv(leadId, lead, "OUT", "FORCE_OUT")];
@@ -207,19 +217,20 @@ export function resolveInPlay(a: InPlayInput, rng: Rng): InPlayResolution {
 
   // ── 라인드라이브 ──
   if (kind === "LINE_DRIVE") {
-    const pHit = clamp(0.56 + (bb.exitSpeedKmh - 135) * 0.004 - defAdj, 0.3, 0.88);
+    const resp = setResponsible(dist < 50 ? infieldFielder(dir, rng) : outfielder(dir));
+    const pHit = clamp(0.565 + (bb.exitSpeedKmh - 135) * 0.004 - defAdj, 0.3, 0.88);
     if (rng.chance(pHit)) {
       if (dist >= fence - 10) {
-        const triple = clamp(0.12 + speedAdj * 3, 0.03, 0.3);
+        const triple = clamp(0.28 + speedAdj * 3, 0.03, 0.4);
         const r = rng.next();
         if (r < 0.7) return deepHit(outfielder(dir));
         if (r < 0.7 + triple) return deepTriple(outfielder(dir));
         return hit("SINGLE", outfielder(dir));
       }
-      if (dist >= 70 && rng.chance(0.4)) return hit("DOUBLE", outfielder(dir));
+      if (dist >= 62 && rng.chance(0.45)) return hit("DOUBLE", outfielder(dir));
       return hit("SINGLE", outfielder(dir));
     }
-    const fielder = dist < 50 ? infieldFielder(dir, rng) : outfielder(dir);
+    const fielder = resp;
     if (rng.chance(errorChance / 2)) return errorPlay(fielder);
     if (outs === 0 && runners.first && runners.second && dist < 50 && rng.chance(0.004)) {
       const moves = [
@@ -239,20 +250,21 @@ export function resolveInPlay(a: InPlayInput, rng: Rng): InPlayResolution {
 
   // ── 뜬공 ──
   if (kind === "FLY_BALL") {
+    const resp = setResponsible(dist < 45 ? infieldFielder(dir, rng) : outfielder(dir));
     const pHit = clamp(
       (dist < 50 ? 0.03 : dist < 85 ? 0.26 + (bb.exitSpeedKmh - 130) * 0.001 : dist < fence - 5 ? 0.45 : 0.85) - defAdj,
       0.01, 0.95,
     );
     if (rng.chance(pHit)) {
       if (dist < 75) return hit("SINGLE", outfielder(dir));
-      if (dist < fence - 10) return hit(rng.chance(0.5) ? "SINGLE" : "DOUBLE", outfielder(dir));
-      const triple = clamp(0.15 + speedAdj * 3, 0.03, 0.3);
+      if (dist < fence - 10) return hit(rng.chance(0.4) ? "SINGLE" : "DOUBLE", outfielder(dir));
+      const triple = clamp(0.3 + speedAdj * 3, 0.03, 0.4);
       const r = rng.next();
       if (r < 0.7) return deepHit(outfielder(dir));
       if (r < 0.7 + triple) return deepTriple(outfielder(dir));
       return hit("SINGLE", outfielder(dir));
     }
-    const fielder = dist < 45 ? infieldFielder(dir, rng) : outfielder(dir);
+    const fielder = resp;
     if (rng.chance(errorChance / 2)) return errorPlay(fielder);
     // 희생플라이
     if (runners.third && outs < 2 && dist >= 55 && rng.chance(0.9)) {
@@ -270,7 +282,7 @@ export function resolveInPlay(a: InPlayInput, rng: Rng): InPlayResolution {
   }
 
   // ── 팝업 ──
-  const fielder: FielderPosition = rng.chance(0.2) ? 2 : infieldFielder(dir, rng);
+  const fielder: FielderPosition = setResponsible(rng.chance(0.2) ? 2 : infieldFielder(dir, rng));
   if (rng.chance(errorChance)) return errorPlay(fielder);
   const infieldFly = outs < 2 && runners.first !== null && runners.second !== null;
   return finalize(outs, {
@@ -299,8 +311,9 @@ function resolveBunt(a: InPlayInput, rng: Rng): InPlayResolution {
   const { bb, batter, runners, outs } = a;
   const bid = batter.id;
   const intent = a.buntIntent ?? "HIT";
-  const defAdj = (a.defenseAvg - 50) * 0.002;
   const fielder = rng.weighted(BUNT_FIELDERS);
+  const fieldDef = a.defenseAt?.(fielder) ?? a.defenseAvg;
+  const defAdj = (fieldDef - 50) * 0.002;
 
   // 번트 팝업: 포구되면 타자 아웃
   if (classifyBattedBall(bb) === "POPUP") {
@@ -316,7 +329,7 @@ function resolveBunt(a: InPlayInput, rng: Rng): InPlayResolution {
     const moves = hitMoves("INFIELD_SINGLE", bid, runners, outs, rng);
     return finalize(outs, { outcome: "INFIELD_SINGLE", moves, rbiRaw: countRuns(moves), fielder: fielder === 2 ? 1 : fielder });
   }
-  if (rng.chance(clamp(0.05 - (a.defenseAvg - 50) * 0.0004, 0.01, 0.1))) {
+  if (rng.chance(clamp(0.05 - (fieldDef - 50) * 0.0004, 0.01, 0.1))) {
     const moves = advanceForced(runners, "ERROR", { third: 0.6, second: 0.4 }, rng);
     moves.push(mv(bid, "BATTER", 1, "ERROR"));
     return finalize(outs, { outcome: "ERROR", moves, rbiRaw: 0, fielder, error: true });
