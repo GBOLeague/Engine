@@ -1,0 +1,10 @@
+{
+  "name": "gbo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --experimental-strip-types --no-warnings --test \"src/**/*.test.ts\"",
+    "sim": "node --experimental-strip-types --no-warnings src/cli/sim.ts",
+    "rosters": "node --experimental-strip-types --no-warnings src/cli/rosters.ts"
+  }
+}
