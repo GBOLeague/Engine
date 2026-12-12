@@ -164,7 +164,7 @@ Firestore를 기본 저장소로 사용한다. 아래 컬렉션은 초기 후보
 - 공개 읽기는 `revealAt`이 지난 경기만 허용한다.
 - 비용 검토 항목: 경기 상세 조회 시 읽는 문서 수, 순위 갱신 쓰기 횟수, 문자중계 재생 시 읽기 횟수.
 
-## 7. 경기 확정 저장 흐름 (설계안, 구현 전)
+## 7. 경기 확정 저장 흐름
 
 엔진(`runGame`)이 만든 `GameResult`를 Firestore에 저장하는 흐름이다. 문서 구조(§7.2), 파생 집계 시점(§7.5), 입력 스냅샷(§7.3 2단계)은 확정됐다(`decisions.md` 확정 결정).
 
@@ -184,6 +184,7 @@ Firestore를 기본 저장소로 사용한다. 아래 컬렉션은 초기 후보
 | `gameResults/{gameId}` | `revealAt` 이후 공개 | 점수, 이닝별 득점, 승패, 총 투구 수, 중계 시간, 선발 투수, `revealAt` |
 | `gameEvents/{gameId}_{atBatNo}` | `revealAt` 이후 공개 | 타석 문서(투구 배열, 이벤트, 결과) + `revealAt` 복사본 |
 | `gameRuns/{gameId}` | 관리자만 | 상태(§4.1), 시드, 엔진 버전, `runId`, heartbeat, 시도 횟수, 오류, 입력 스냅샷 |
+| `seasonRuns/{seasonId}` | 관리자만 | 시즌 시드, 시즌 동결 엔진 버전, `nextSequence` (공개 문서인 `seasons`에 두면 진행 상황이 새어 나감) |
 
 - `gameEvents`는 읽을 때마다 부모 `games`를 `get()`으로 조회하면 읽기 비용이 두 배가 되므로 `revealAt`을 각 타석 문서에 복사해 규칙이 문서 자체만 보게 한다. 확정된 문서라 복사본이 어긋날 일이 없다.
 - 공개 전 `games`에는 상태·결과가 없어 "끝났는지"조차 알 수 없다.
@@ -221,14 +222,21 @@ Firestore를 기본 저장소로 사용한다. 아래 컬렉션은 초기 후보
 - 관리자 = `admins/{uid}` 문서가 있는 로그인 사용자다(콘솔에서만 등록, 서비스 계정 키 불필요). 구단·선수·일정은 관리자가 클라이언트에서 쓰고, `gameResults`·`gameEvents`·`gameRuns`는 서버(Cloud Function)만 쓴다. 규칙 파일은 `firestore.rules`.
 - `gameResults`, `gameEvents`: `request.time >= resource.data.revealAt`일 때만 읽기 허용.
 - `gameRuns`: 관리자만 읽기. `COMPLETED` 문서의 갱신·삭제는 규칙으로 거부한다.
-- 규칙은 Firebase 에뮬레이터로 시험한다. 지금 환경에는 Firebase 패키지가 없어 에뮬레이터 시험은 1단계(Firebase 연결) 이후에 한다.
+- 규칙은 Firebase 에뮬레이터로 시험한다(§7.7).
 
 ### 7.7 구현 상태
 
 1. 저장소 인터페이스 `GameStore`(`src/store/types.ts`)와 메모리 구현(`src/store/memoryStore.ts`) — **완료**
 2. 경기 하나의 실행 흐름 `runScheduledGame`과 순서대로 일괄 실행하는 `runGamesInOrder`(`src/store/runScheduledGame.ts`) — **완료**. 테스트(`src/store/store.test.ts`): 정상 확정, 저장 시드·스냅샷으로 재현, 순서 위반 거부, 중복 실행 거부, 실패 후 재개가 직접 실행과 같은 결과, 검증 실패 시 미확정, 늦은 실행자 확정 거부, `COMPLETED` 불변, 잘못된 확정 내용 거부, 실패 지점부터 일괄 재개
-3. Firestore 구현은 같은 인터페이스와 같은 테스트 시나리오로 붙인다 — **미구현**(1단계 Firebase 연결 이후, 에뮬레이터 필요)
-4. 파생 집계(§7.5)와 보안 규칙(§7.6) — **미구현**
+3. Firestore 구현(`src/server/firestoreStore.ts`, Admin SDK)과 저장된 구단·선수·일정으로 다음 경기들을 확정하는 `runNextGames`(`src/server/runSeason.ts`) — **완료**. 메모리 구현과 같은 시나리오(`src/store/storeScenarios.ts`)를 에뮬레이터에서 통과
+4. 보안 규칙(§7.6) — **완료**. 에뮬레이터 시험 `src/server/rules.emu.ts`
+5. 실제 프로젝트에서 실행하는 서버(Cloud Function, Blaze 필요)와 파생 집계(§7.5) — **미구현**
+
+에뮬레이터 시험은 `npm run test:emu`(Java 21 이상)로 실행한다. `demo-gbo` 프로젝트를 써서 실제 Firebase에 접속하지 않는다.
+
+- 경기 시드는 `deriveSeed(seasonSeed, "game", gameId)`이며 `seasonSeed`는 첫 실행 때 무작위로 만들어 `seasonRuns`에 저장한다. 실행 문서(`gameRuns`)는 처음 잠글 때 만든다.
+- 시즌 진행 문서의 엔진 버전과 실행 중인 엔진 버전이 다르면 경기는 `FAILED`가 된다. 따라서 실제 프로젝트의 `seasonRuns`는 엔진 동결 뒤에 만든다.
+- 클라이언트에서 `gameResults`·`gameEvents`를 목록 조회하려면 쿼리에 `revealAt <= 현재` 조건이 있어야 규칙을 통과한다(5단계에서 처리).
 
 ## 8. 구단·선수·일정 문서 (2단계 구현)
 
