@@ -16,7 +16,7 @@ const NAV: NavItem[] = [
   { label: "구단·선수", href: "/admin/teams" },
   { label: "경기 일정", href: "/admin/schedule" },
   { label: "시뮬레이션" },
-  { label: "영상 제작" },
+  { label: "영상 제작", href: "/admin/video" },
 ];
 
 export default function AdminShell({ email, onSignOut, aside, children }: {

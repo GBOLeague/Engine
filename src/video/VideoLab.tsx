@@ -1,0 +1,193 @@
+"use client";
+
+// 6단계 기술 검증 화면: 경기 선택 → 미리보기 → 브라우저 렌더링 → 임시 저장 → 다운로드(재시도).
+// 영상 상태 기록(data-model.md §4.2)은 7단계에서 붙인다. 경기 데이터는 읽기만 한다.
+
+import { Player } from "@remotion/player";
+import { canRenderMediaOnWeb, renderMediaOnWeb } from "@remotion/web-renderer";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { loadGame, loadRecentGames } from "../lib/firebase/publicData.ts";
+import { errorText, useAsync } from "../lib/useAsync.ts";
+import { DURATION_IN_FRAMES, FPS, HEIGHT, SampleVideo, WIDTH } from "./SampleVideo.tsx";
+import { buildSampleStory } from "./story.ts";
+import { deleteVideo, loadVideos, saveVideo } from "./videoStore.ts";
+import type { StoredVideo } from "./videoStore.ts";
+
+const mb = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)}MB`;
+/** Chrome 계열만 제공한다. JS 힙만 재며 GPU·인코더 메모리는 포함하지 않는다 */
+const heapBytes = () => (performance as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize;
+
+export default function VideoLab() {
+  const games = useAsync(loadRecentGames);
+  const [gameId, setGameId] = useState("");
+  const [progress, setProgress] = useState<number | null>(null);
+  const [message, setMessage] = useState("");
+  const [measure, setMeasure] = useState("");
+  const [stored, setStored] = useState<StoredVideo[]>([]);
+  const [usage, setUsage] = useState("");
+  const abort = useRef<AbortController | null>(null);
+
+  const selected = gameId || games.data?.[0]?.id || "";
+  const load = useCallback(() => (selected ? loadGame(selected) : Promise.resolve(null)), [selected]);
+  const game = useAsync(load);
+
+  const story = useMemo(() => {
+    const data = game.data;
+    if (!data?.result || data.game.id !== selected) return null;
+    const teamName = (id: string) => data.teams.find((t) => t.id === id)?.name ?? id;
+    return buildSampleStory({
+      date: data.game.date,
+      awayName: teamName(data.game.awayTeamId), homeName: teamName(data.game.homeTeamId),
+      score: data.result.score, lineScore: data.result.lineScore,
+      awayStarterId: data.result.awayStarterId, homeStarterId: data.result.homeStarterId,
+      atBats: data.atBats, playerNames: data.players.map((p) => [p.id, p.name]),
+    });
+  }, [game.data, selected]);
+
+  const refresh = useCallback(async () => {
+    setStored(await loadVideos());
+    const estimate = await navigator.storage?.estimate?.();
+    if (estimate?.usage !== undefined && estimate.quota) setUsage(`저장 공간 ${mb(estimate.usage)} / ${mb(estimate.quota)} 사용`);
+  }, []);
+  useEffect(() => {
+    refresh().catch((e) => setMessage(`임시 저장소를 열 수 없습니다: ${errorText(e)}`));
+  }, [refresh]);
+
+  const rendering = progress !== null;
+  // 렌더 중에 창을 닫으면 작업이 사라지므로 브라우저 확인 창을 띄운다
+  useEffect(() => {
+    if (!rendering) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [rendering]);
+
+  async function render() {
+    if (!story) return;
+    if (stored.some((v) => v.gameId === selected) && !window.confirm("이 경기의 임시 저장본이 있습니다. 다시 만들어 덮어쓸까요?")) return;
+    setProgress(0);
+    setMessage("");
+    setMeasure("");
+    abort.current = new AbortController();
+    let peak = heapBytes() ?? 0;
+    const sample = window.setInterval(() => { peak = Math.max(peak, heapBytes() ?? 0); }, 500);
+    const started = performance.now();
+    try {
+      const check = await canRenderMediaOnWeb({ container: "mp4", videoCodec: "h264", width: WIDTH, height: HEIGHT, muted: true });
+      if (!check.canRender) throw new Error(`이 브라우저에서는 렌더링할 수 없습니다: ${check.issues.map((i) => i.message).join(" / ")}`);
+      const { getBlob } = await renderMediaOnWeb({
+        composition: { id: "sample", component: SampleVideo, defaultProps: { story }, durationInFrames: DURATION_IN_FRAMES, fps: FPS, width: WIDTH, height: HEIGHT },
+        inputProps: { story },
+        container: "mp4",
+        videoCodec: "h264",
+        muted: true,
+        signal: abort.current.signal,
+        onProgress: (p) => setProgress(p.progress),
+      });
+      const blob = await getBlob();
+      const renderMs = performance.now() - started;
+      setMeasure([
+        `렌더링 ${(renderMs / 1000).toFixed(1)}초 (영상 ${DURATION_IN_FRAMES / FPS}초)`,
+        `파일 ${mb(blob.size)}`,
+        peak ? `JS 힙 최대 ${mb(peak)}` : "메모리는 이 브라우저에서 잴 수 없음",
+      ].join(" · "));
+      try {
+        await saveVideo({ gameId: selected, fileName: `gbo-${selected}-sample.mp4`, blob, createdAt: Date.now(), renderMs });
+        await refresh();
+      } catch (e) {
+        // 저장에 실패해도 결과물은 바로 받을 수 있게 한다
+        download(blob, `gbo-${selected}-sample.mp4`);
+        setMessage(`임시 저장에 실패해 바로 내려받습니다(저장 공간을 확인하세요): ${errorText(e)}`);
+      }
+    } catch (e) {
+      setMessage(abort.current.signal.aborted ? "렌더링을 취소했습니다." : `렌더링 실패: ${errorText(e)}`);
+    } finally {
+      window.clearInterval(sample);
+      setProgress(null);
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h1 className="text-lg font-bold">영상 제작 (기술 검증)</h1>
+        <p className="mt-1 text-sm text-neutral-500">60초 샘플, {WIDTH}×{HEIGHT}, 소리 없음. 렌더링 중에는 이 탭을 앞에 두세요(뒤로 보내면 느려집니다).</p>
+      </div>
+
+      {games.error && <p role="alert" className="text-sm text-red-700">{games.error}</p>}
+      {games.data?.length === 0 && <p className="text-sm text-neutral-500">공개된 경기가 없습니다.</p>}
+      {!!games.data?.length && (
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <select aria-label="경기" value={selected} disabled={rendering} onChange={(e) => { setGameId(e.target.value); setMeasure(""); setMessage(""); }} className="rounded border border-neutral-300 bg-white px-2 py-2">
+            {games.data.map((g) => <option key={g.id} value={g.id}>{g.date} · {g.label}</option>)}
+          </select>
+          <button onClick={render} disabled={!story || rendering} className="rounded bg-neutral-900 px-4 py-2 text-white disabled:opacity-50">렌더링</button>
+          {rendering && (
+            <>
+              <progress value={progress} max={1} aria-label="렌더링 진행률" />
+              <span className="tabular-nums">{Math.round(progress * 100)}%</span>
+              <button onClick={() => abort.current?.abort()} className="underline">취소</button>
+            </>
+          )}
+        </div>
+      )}
+      {game.error && <p role="alert" className="text-sm text-red-700">{game.error}</p>}
+      {measure && <p role="status" className="text-sm font-medium">{measure}</p>}
+      {message && <p role="alert" className="text-sm text-red-700">{message}</p>}
+
+      {story && !rendering && (
+        <section className="max-w-3xl">
+          <h2 className="mb-2 font-bold">미리보기</h2>
+          <Player component={SampleVideo} inputProps={{ story }} durationInFrames={DURATION_IN_FRAMES} fps={FPS}
+            compositionWidth={WIDTH} compositionHeight={HEIGHT} style={{ width: "100%" }} controls />
+        </section>
+      )}
+
+      <section className="max-w-3xl">
+        <h2 className="font-bold">임시 저장본</h2>
+        {usage && <p className="text-xs text-neutral-500">{usage}</p>}
+        {stored.length === 0 && <p className="mt-2 text-sm text-neutral-500">없습니다.</p>}
+        {stored.map((video) => (
+          <StoredItem key={`${video.gameId}-${video.createdAt}`} video={video} onDelete={async () => {
+            if (!window.confirm(`${video.fileName} 임시 저장본을 지울까요? 되돌릴 수 없습니다.`)) return;
+            await deleteVideo(video.gameId);
+            await refresh();
+          }} />
+        ))}
+      </section>
+    </div>
+  );
+}
+
+function download(blob: Blob, fileName: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fileName;
+  a.click();
+  // 바로 해제하면 일부 브라우저에서 다운로드가 끊긴다
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+function StoredItem({ video, onDelete }: { video: StoredVideo; onDelete: () => void }) {
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    const next = URL.createObjectURL(video.blob);
+    setUrl(next);
+    return () => URL.revokeObjectURL(next);
+  }, [video]);
+
+  return (
+    <div className="mt-3 rounded border border-neutral-300 bg-white p-3">
+      <p className="text-sm font-medium">{video.fileName}</p>
+      <p className="text-xs text-neutral-500">
+        {new Date(video.createdAt).toLocaleString("ko-KR")} · {mb(video.blob.size)} · 렌더링 {(video.renderMs / 1000).toFixed(1)}초
+      </p>
+      {url && <video src={url} controls className="mt-2 w-full" />}
+      <div className="mt-2 flex gap-3 text-sm">
+        <button onClick={() => download(video.blob, video.fileName)} className="rounded border border-neutral-300 px-3 py-1">다운로드</button>
+        <button onClick={onDelete} className="rounded border border-neutral-300 px-3 py-1 text-red-700">삭제</button>
+      </div>
+    </div>
+  );
+}

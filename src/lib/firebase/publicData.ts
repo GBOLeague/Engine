@@ -94,6 +94,20 @@ export async function loadPlayer(playerId: string) {
   return { player, team: teams.find((t) => t.id === player.teamId), stats };
 }
 
+/** 영상 제작용: 최근에 공개된 경기 가운데 결과가 있는 것 */
+export async function loadRecentGames() {
+  const recent = await games(where("revealAt", "<=", Date.now()), orderBy("revealAt", "desc"), limit(15));
+  const [teams, results] = await Promise.all([loadTeams(), Promise.all(recent.map(loadResult))]);
+  const name = new Map(teams.map((t) => [t.id, t.name]));
+  return recent.flatMap((g, i) => {
+    const result = results[i];
+    return result ? [{
+      id: g.id, date: g.date,
+      label: `${name.get(g.awayTeamId)} ${result.score.away} : ${result.score.home} ${name.get(g.homeTeamId)}`,
+    }] : [];
+  });
+}
+
 export async function loadGame(gameId: string) {
   const db = firebaseDb();
   const snap = await getDoc(doc(db, "games", gameId));
