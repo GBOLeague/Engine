@@ -53,6 +53,12 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // 시즌 진행(시즌 시드·다음 순번): 관리자 읽기 전용, 쓰기는 서버만
+    match /seasonRuns/{id} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
     // 실행 상태·시드·스냅샷: 관리자 읽기 전용, 쓰기는 서버만
     match /gameRuns/{id} {
       allow read: if isAdmin();
