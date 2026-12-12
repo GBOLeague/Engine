@@ -181,7 +181,7 @@ Firestore를 기본 저장소로 사용한다. 아래 컬렉션은 초기 후보
 | 문서 | 읽기 | 내용 |
 |---|---|---|
 | `games/{gameId}` | 공개 | 일정만: 날짜, 순번(`sequenceNo`), 홈·원정, 경기장, `revealAt`. 결과·상태 없음 |
-| `gameResults/{gameId}` | `revealAt` 이후 공개 | 점수, 이닝별 득점, 승패, 총 투구 수, 중계 시간, 선발 투수, `revealAt` |
+| `gameResults/{gameId}` | `revealAt` 이후 공개 | 점수, 이닝별 득점, 승패, 총 투구 수, 중계 시간, 선발 투수, 등판 투수별 투구 수(`pitching`), `revealAt` |
 | `gameEvents/{gameId}_{atBatNo}` | `revealAt` 이후 공개 | 타석 문서(투구 배열, 이벤트, 결과) + `revealAt` 복사본 |
 | `gameRuns/{gameId}` | 관리자만 | 상태(§4.1), 시드, 엔진 버전, `runId`, heartbeat, 시도 횟수, 오류, 입력 스냅샷 |
 | `seasonRuns/{seasonId}` | 관리자만 | 시즌 시드, 시즌 동결 엔진 버전, `nextSequence` (공개 문서인 `seasons`에 두면 진행 상황이 새어 나감) |

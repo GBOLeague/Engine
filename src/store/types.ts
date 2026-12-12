@@ -55,6 +55,8 @@ export interface GameResultDoc {
   seed: string;
   homeStarterId: string;
   awayStarterId: string;
+  /** 등판한 투수와 투구 수. 다음 경기의 구원 휴식 판단에 쓴다 */
+  pitching: Array<{ pitcherId: string; pitches: number }>;
 }
 
 /** 타석 문서 (`gameEvents/{gameId}_{atBatNo}`). 보안 규칙이 문서만 보고 판단하도록 revealAt을 복사해 둔다 */

@@ -31,6 +31,26 @@ export function fatigueFactor(pitcher: Pitcher, pitchCount: number): number {
   return clamp((pitchCount - threshold) / 250, 0, 0.15);
 }
 
+/**
+ * 능력치 1점(50 기준)이 결과에 주는 영향. 4단계 검증(npm run verify -- --sensitivity)으로 맞춘 값이다.
+ * whiff는 컨택 확률 감소, exit는 타구 속도(km/h), launch는 발사각(도).
+ */
+export const EFFECT = {
+  batterPowerExit: 0.34,
+  batterPowerLaunch: 0.04,
+  batterContactExit: 0.12,
+  stuffWhiffFast: 0.0022,
+  velocityWhiffFast: 0.0022,
+  breakingWhiff: 0.0034,
+  stuffWhiffOff: 0.0008,
+  stuffExit: 0.09,
+  velocityExitFast: 0.09,
+  breakingExitOff: 0.095,
+} as const;
+
+/** 타구 속도 평균(km/h)과 존 안·밖 기본 컨택 확률 */
+const BASE = { exitKmh: 131.8, contactInZone: 0.888, contactOutZone: 0.6 } as const;
+
 export interface PitchInput {
   pitcher: Pitcher;
   batter: Batter;
@@ -122,11 +142,11 @@ export function simulatePitch(input: PitchInput, rng: Rng): SimulatedPitch {
   // 컨택 여부
   const isFast = FASTBALL_FAMILY.has(type);
   const stuffEdge = isFast
-    ? (stuff - 50) * 0.0022 + (velocity - 50) * 0.0013
-    : (breaking - 50) * 0.003 + (stuff - 50) * 0.0008;
+    ? (stuff - 50) * EFFECT.stuffWhiffFast + (velocity - 50) * EFFECT.velocityWhiffFast
+    : (breaking - 50) * EFFECT.breakingWhiff + (stuff - 50) * EFFECT.stuffWhiffOff;
   const pContact = bunting
     ? clamp((inZone ? 0.9 : 0.55) + (ba.contact - 50) * 0.003 - stuffEdge * 0.5, 0.3, 0.97)
-    : clamp((inZone ? 0.893 : 0.605) + (ba.contact - 50) * 0.0035 - stuffEdge, 0.3, 0.97);
+    : clamp((inZone ? BASE.contactInZone : BASE.contactOutZone) + (ba.contact - 50) * 0.0035 - stuffEdge, 0.3, 0.97);
   if (!rng.chance(pContact)) return { type, speedKmh, location, swung, ...stance, result: "SWING_MISS" };
 
   // 파울 / 인플레이
@@ -166,8 +186,14 @@ export function simulatePitch(input: PitchInput, rng: Rng): SimulatedPitch {
     };
   }
 
-  const exit = clamp(rng.normal(132 + (ba.power - 50) * 0.5 + (ba.contact - 50) * 0.12 - (stuff - 50) * 0.1, 15), 40, 185);
-  const launch = clamp(rng.normal(12 + (ba.power - 50) * 0.06, 21), -50, 85);
+  // 강한 직구와 예리한 변화구는 정타가 되기 어렵다
+  const suppress = (stuff - 50) * EFFECT.stuffExit +
+    (isFast ? (velocity - 50) * EFFECT.velocityExitFast : (breaking - 50) * EFFECT.breakingExitOff);
+  const exit = clamp(
+    rng.normal(BASE.exitKmh + (ba.power - 50) * EFFECT.batterPowerExit + (ba.contact - 50) * EFFECT.batterContactExit - suppress, 15),
+    40, 185,
+  );
+  const launch = clamp(rng.normal(12 + (ba.power - 50) * EFFECT.batterPowerLaunch, 21), -50, 85);
   const direction = clamp(rng.normal(0, 20), -44, 44);
   return {
     type, speedKmh, location, swung, ...stance, result: "IN_PLAY",

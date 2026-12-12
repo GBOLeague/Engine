@@ -30,6 +30,11 @@ export interface GameConfig {
   /** 선발 투수 지정(없으면 팀의 1선발). 로테이션은 `rotationStarter`로 고른다. 팀 로스터에 속한 투수여야 한다. */
   awayStarter?: Pitcher;
   homeStarter?: Pitcher;
+  /**
+   * 오늘 등판할 수 있는 구원·마무리 ID (앞에 있을수록 먼저 올린다). 휴식 규칙은 호출자가 정한다(league/bullpen.ts).
+   * 없으면 구원은 로스터 순서, 마무리는 항상 가능하다.
+   */
+  bullpen?: { away?: string[]; home?: string[] };
 }
 
 export interface GameResult {
@@ -60,6 +65,8 @@ interface PitcherTracker {
   current: Pitcher;
   used: Set<string>;
   counts: Map<string, number>;
+  /** 오늘 등판 가능한 구원·마무리 (우선순위 순) */
+  available: string[];
 }
 
 /** 선발은 체력에 따라 85~110구, 구원은 30~60구 안팎에서 교체 대상이 된다. */
@@ -113,6 +120,8 @@ function chooseBuntIntent(
   return null;
 }
 
+const defaultBullpen = (t: Team) => [...t.relievers, t.closer].map((p) => p.id);
+
 export function runGame(cfg: GameConfig): GameResult {
   const maxInning = cfg.maxInning ?? 11;
   const teams: Record<Side, Team> = { away: cfg.away, home: cfg.home };
@@ -122,8 +131,8 @@ export function runGame(cfg: GameConfig): GameResult {
     if (!t.rotation.some((p) => p.id === sp.id)) throw new Error(`${t.name}의 선발 로테이션에 없는 투수: ${sp.id}`);
   }
   const trackers: Record<Side, PitcherTracker> = {
-    away: { team: cfg.away, starterId: awayStarter.id, current: awayStarter, used: new Set([awayStarter.id]), counts: new Map() },
-    home: { team: cfg.home, starterId: homeStarter.id, current: homeStarter, used: new Set([homeStarter.id]), counts: new Map() },
+    away: { team: cfg.away, starterId: awayStarter.id, current: awayStarter, used: new Set([awayStarter.id]), counts: new Map(), available: cfg.bullpen?.away ?? defaultBullpen(cfg.away) },
+    home: { team: cfg.home, starterId: homeStarter.id, current: homeStarter, used: new Set([homeStarter.id]), counts: new Map(), available: cfg.bullpen?.home ?? defaultBullpen(cfg.home) },
   };
   const batterById = new Map<string, Batter>(
     [...cfg.away.lineup, ...cfg.home.lineup].map((b) => [b.id, b]),
@@ -163,11 +172,13 @@ export function runGame(cfg: GameConfig): GameResult {
     const isStarter = t.current.id === t.starterId;
     let next: Pitcher | undefined;
 
+    const closer = t.team.closer;
+    const fresh = t.available.filter((id) => !t.used.has(id));
+    const byId = (id: string | undefined) => [...t.team.relievers, closer].find((p) => p.id === id);
     const saveSituation = inning >= 9 && lead >= 1 && lead <= 3 && atHalfStart;
-    if (saveSituation && !t.used.has(t.team.closer.id) && t.current.id !== t.team.closer.id) next = t.team.closer;
-    else if (pc >= pitchLimit(t.current, isStarter)) {
-      next = t.team.relievers.find((r) => !t.used.has(r.id)) ?? (t.used.has(t.team.closer.id) ? undefined : t.team.closer);
-    }
+    const limit = pitchLimit(t.current, isStarter);
+    if (saveSituation && fresh.includes(closer.id)) next = closer;
+    else if (pc >= limit) next = byId(fresh.find((id) => id !== closer.id) ?? fresh[0]);
     if (!next || next.id === t.current.id) return null;
 
     const ev: NonPitchEvent = {
