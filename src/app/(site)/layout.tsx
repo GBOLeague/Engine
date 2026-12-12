@@ -9,6 +9,7 @@ export default function SiteLayout({ children }: { children: ReactNode }) {
           <Link href="/" className="text-xl font-bold">GBO</Link>
           <Link href="/" className="text-sm text-neutral-600">일정·결과</Link>
           <Link href="/standings" className="text-sm text-neutral-600">순위</Link>
+          <Link href="/teams" className="text-sm text-neutral-600">구단</Link>
           <Link href="/records" className="text-sm text-neutral-600">기록실</Link>
         </div>
       </header>

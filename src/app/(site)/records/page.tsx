@@ -1,38 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import {
-  battingAverage, onBase, qualifiedBatter, qualifiedPitcher, runsPer9, slugging, whip,
-} from "../../../league/aggregate.ts";
-import type { BattingStats, PitchingStats, PlayerLine } from "../../../league/aggregate.ts";
+import Link from "next/link";
+import { qualifiedBatter, qualifiedPitcher } from "../../../league/aggregate.ts";
+import type { PlayerLine } from "../../../league/aggregate.ts";
 import { loadRecords } from "../../../lib/firebase/publicData.ts";
 import { useAsync } from "../../../lib/useAsync.ts";
-import { dateText, inningsText } from "../format.ts";
-
-/** `low`는 낮을수록 좋은 기록 */
-interface Column<T> { label: string; value: (s: T) => number; text?: (s: T) => string; low?: boolean }
-
-const three = (v: number) => v.toFixed(3);
-const rate = <T,>(label: string, value: (s: T) => number, digits: (v: number) => string, low = false): Column<T> =>
-  ({ label, value, text: (s) => digits(value(s)), low });
-const count = <T,>(label: string, key: keyof T, low = false): Column<T> => ({ label, value: (s) => s[key] as number, low });
-
-const BATTING: Column<BattingStats>[] = [
-  rate("타율", battingAverage, three),
-  count("경기", "g"), count("타석", "pa"), count("타수", "ab"), count("안타", "h"), count("2루타", "doubles"), count("3루타", "triples"),
-  count("홈런", "hr"), count("타점", "rbi"), count("득점", "r"), count("도루", "sb"), count("도실", "cs", true),
-  count("볼넷", "bb"), count("사구", "hbp"), count("삼진", "so", true),
-  rate("출루율", onBase, three), rate("장타율", slugging, three), rate("OPS", (s) => onBase(s) + slugging(s), three),
-];
-
-const PITCHING: Column<PitchingStats>[] = [
-  rate("9이닝 실점", runsPer9, (v) => v.toFixed(2), true),
-  count("경기", "g"), count("선발", "gs"),
-  { label: "이닝", value: (s) => s.outs, text: (s) => inningsText(s.outs) },
-  count("삼진", "so"), count("피안타", "h", true), count("피홈런", "hr", true), count("볼넷", "bb", true), count("사구", "hbp", true),
-  count("실점", "r", true), count("투구", "pitches"),
-  rate("WHIP", whip, (v) => v.toFixed(2), true),
-];
+import { BATTING, PITCHING } from "../columns.ts";
+import type { Column } from "../columns.ts";
+import { dateText } from "../format.ts";
 
 export default function RecordsPage() {
   const { data, error, loading } = useAsync(loadRecords);
@@ -117,7 +93,7 @@ function StatsTable<T>({ lines, columns, playerName, teamName }: {
           {sorted.map((line, i) => (
             <tr key={line.playerId} className="border-b border-neutral-100">
               <td className="px-2 py-1.5 text-neutral-400">{i + 1}</td>
-              <td className="sticky left-0 bg-white px-2 py-1.5 text-left font-medium">{playerName.get(line.playerId) ?? line.playerId}</td>
+              <td className="sticky left-0 bg-white px-2 py-1.5 text-left font-medium"><Link href={`/players/${line.playerId}`} className="hover:underline">{playerName.get(line.playerId) ?? line.playerId}</Link></td>
               <td className="px-2 py-1.5 text-left text-neutral-500">{teamName.get(line.teamId) ?? line.teamId}</td>
               {columns.map((c) => <td key={c.label} className="px-2 py-1.5">{c.text ? c.text(line) : c.value(line)}</td>)}
             </tr>
