@@ -7,6 +7,7 @@ import { runGame } from "../engine/game.ts";
 import { ENGINE_VERSION } from "../engine/types.ts";
 import { leagueToDocs } from "../league/leagueDocs.ts";
 import { buildSeason } from "../league/seasonDocs.ts";
+import { aggregateSeason } from "./aggregateSeason.ts";
 import { resetEmulator } from "./emulator.ts";
 import { ensureSeasonRun, FirestoreGameStore } from "./firestoreStore.ts";
 import { runNextGames } from "./runSeason.ts";
@@ -33,6 +34,15 @@ test("저장된 리그·일정으로 10경기를 확정하고, 이어서 실행�
   const store = new FirestoreGameStore(db, season.id);
   assert.equal(await store.getNextSequence(), 11);
   assert.equal((await db.collection("gameResults").get()).size, 10);
+
+  // 집계: 경기별 기록 10건, 날짜별 누적 2건. 다시 집계해도 같다
+  assert.equal((await db.collection("gameRecords").get()).size, 10);
+  const snapshot = async () => (await db.collection("seasonStats").orderBy("date").get()).docs.map((d) => d.data());
+  const stats = await snapshot();
+  assert.deepEqual(stats.map((s) => s.games), [5, 10]);
+  await db.collection("gameRecords").doc(games[0].id).delete(); // 집계가 일부만 된 상황
+  assert.deepEqual(await aggregateSeason(db, season.id), { games: 10, dates: 2 });
+  assert.deepEqual(await snapshot(), stats);
 
   // 구원 휴식: 앞 경기의 등판 기록이 저장되고, 3일 연속 던진 투수는 넷째 날 나오지 않는다
   await runNextGames(db, season.id, 10);

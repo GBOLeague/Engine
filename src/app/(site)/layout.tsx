@@ -8,6 +8,8 @@ export default function SiteLayout({ children }: { children: ReactNode }) {
         <div className="mx-auto flex max-w-4xl items-center gap-6 px-4 py-3">
           <Link href="/" className="text-xl font-bold">GBO</Link>
           <Link href="/" className="text-sm text-neutral-600">일정·결과</Link>
+          <Link href="/standings" className="text-sm text-neutral-600">순위</Link>
+          <Link href="/records" className="text-sm text-neutral-600">기록실</Link>
         </div>
       </header>
       <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-6">{children}</main>

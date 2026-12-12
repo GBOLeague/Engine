@@ -2,14 +2,17 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useCallback } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { ReactNode } from "react";
+import { buildFrames } from "../../../../broadcast/replay.ts";
 import { deriveBoxScore } from "../../../../engine/stats.ts";
 import { POSITION_NAME } from "../../../../league/leagueDocs.ts";
 import type { PlayerDoc } from "../../../../league/leagueDocs.ts";
 import { isRevealed, loadGame } from "../../../../lib/firebase/publicData.ts";
 import { useAsync } from "../../../../lib/useAsync.ts";
 import { dateText, inningsText, timeText } from "../../format.ts";
+import { useNow } from "../../useNow.ts";
+import Broadcast from "./Broadcast.tsx";
 
 const SIDES = ["away", "home"] as const;
 
@@ -17,6 +20,13 @@ export default function GamePage() {
   const { gameId } = useParams<{ gameId: string }>();
   const load = useCallback(() => loadGame(gameId), [gameId]);
   const { data, error, loading } = useAsync(load);
+  const now = useNow(1000);
+  const [tab, setTab] = useState<"relay" | "record">("record");
+  const frames = useMemo(() => {
+    if (!data?.result) return [];
+    const names = new Map(data.players.map((p) => [p.id, p.name]));
+    return buildFrames(data.atBats, names, data.result.durationMs);
+  }, [data]);
 
   if (error) return <p role="alert" className="text-red-700">{error}</p>;
   if (loading) return <p className="text-neutral-500">불러오는 중…</p>;
@@ -39,6 +49,46 @@ export default function GamePage() {
     );
   }
 
+  const elapsed = now - game.revealAt;
+  const names = { away: teamName("away"), home: teamName("home") };
+  const teamIds = { away: game.awayTeamId, home: game.homeTeamId };
+  const relay = <Broadcast frames={frames} elapsed={elapsed} teamNames={names} teamIds={teamIds} players={data.players} />;
+
+  // 중계가 끝나기 전에는 최종 점수와 기록을 보여 주지 않는다
+  if (elapsed < result.durationMs) {
+    return (
+      <>
+        {back}
+        <h1 className="mt-3 text-center text-xl font-bold sm:text-2xl">{names.away} <span className="text-neutral-400">at</span> {names.home}</h1>
+        <p className="mt-1 text-center text-sm font-medium text-red-600">● 문자중계 중</p>
+        {relay}
+      </>
+    );
+  }
+
+  const tabs = (
+    <div className="mt-4 flex justify-center gap-1" role="tablist">
+      {([["record", "경기 기록"], ["relay", "문자중계"]] as const).map(([key, label]) => (
+        <button key={key} role="tab" aria-selected={tab === key} onClick={() => setTab(key)} className={`border-b-2 px-4 py-2 text-sm ${tab === key ? "border-neutral-900 font-bold" : "border-transparent text-neutral-500"}`}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+  const heading = (
+    <>
+      {back}
+      <h1 className="mt-3 flex items-center justify-center gap-4 text-xl font-bold sm:text-2xl">
+        <span>{names.away}</span>
+        <span className="tabular-nums">{result.score.away} : {result.score.home}</span>
+        <span>{names.home}</span>
+      </h1>
+      <p className="mt-1 text-center text-sm text-neutral-500">경기 종료{result.winner === "DRAW" && " · 무승부"}</p>
+      {tabs}
+    </>
+  );
+  if (tab === "relay") return <>{heading}{relay}</>;
+
   const box = deriveBoxScore({ atBats });
   const player = new Map(data.players.map((p) => [p.id, p]));
   const name = (id: string) => player.get(id)?.name ?? id;
@@ -50,14 +100,7 @@ export default function GamePage() {
 
   return (
     <>
-      {back}
-      <h1 className="mt-3 flex items-center justify-center gap-4 text-xl font-bold sm:text-2xl">
-        <span>{teamName("away")}</span>
-        <span className="tabular-nums">{result.score.away} : {result.score.home}</span>
-        <span>{teamName("home")}</span>
-      </h1>
-      <p className="mt-1 text-center text-sm text-neutral-500">경기 종료{result.winner === "DRAW" && " · 무승부"}</p>
-
+      {heading}
       <Table head={["팀", ...Array.from({ length: innings }, (_, i) => String(i + 1)), "R", "H", "E", "B"]}>
         {SIDES.map((side) => (
           <tr key={side} className="border-t border-neutral-100">

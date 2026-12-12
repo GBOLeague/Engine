@@ -4,7 +4,7 @@ import test, { after, before } from "node:test";
 import { readFileSync } from "node:fs";
 import { assertFails, assertSucceeds, initializeTestEnvironment } from "@firebase/rules-unit-testing";
 import type { RulesTestEnvironment } from "@firebase/rules-unit-testing";
-import { collection, deleteDoc, doc, getDoc, getDocs, setDoc, updateDoc } from "firebase/firestore";
+import { collection, deleteDoc, doc, getDoc, getDocs, limit, orderBy, query, setDoc, updateDoc, where } from "firebase/firestore";
 import { emulatorHost } from "./emulator.ts";
 
 let env: RulesTestEnvironment;
@@ -27,6 +27,8 @@ before(async () => {
       await setDoc(doc(db, "gameResults", id), { revealAt });
       await setDoc(doc(db, "gameEvents", `${id}_1`), { revealAt });
       await setDoc(doc(db, "gameRuns", id), { status: "COMPLETED" });
+      await setDoc(doc(db, "seasonStats", id), { revealAt });
+      await setDoc(doc(db, "gameRecords", id), { revealAt });
     }
     await setDoc(doc(db, "seasonRuns/s1"), { nextSequence: 3 });
     await setDoc(doc(db, "playerAbilities/p1"), { x: 1 });
@@ -49,6 +51,15 @@ test("공개 시각 전 결과·타석 기록은 관리자만 읽는다", async 
     await assertFails(getDocs(collection(db, "gameEvents")));
   }
   await assertSucceeds(getDoc(doc(admin(), "gameResults/future")));
+});
+
+test("순위·기록 집계는 중계 종료 뒤에만 읽고, 최신 집계 조회는 규칙을 통과한다", async () => {
+  await assertSucceeds(getDoc(doc(anon(), "seasonStats/past")));
+  await assertFails(getDoc(doc(anon(), "seasonStats/future")));
+  await assertFails(getDoc(doc(anon(), "gameRecords/future")));
+  await assertFails(getDocs(collection(anon(), "seasonStats")));
+  await assertSucceeds(getDocs(query(collection(anon(), "seasonStats"), where("revealAt", "<=", Date.now() - 1000), orderBy("revealAt", "desc"), limit(1))));
+  await assertFails(setDoc(doc(admin(), "seasonStats/new"), { revealAt: PAST }));
 });
 
 test("실행 상태·시즌 진행·능력치·관리자 목록은 관리자가 아니면 읽지 못한다", async () => {
