@@ -1,6 +1,8 @@
 // 구단·선수 문서(Firestore `teams`, `players`, `playerAbilities`)와 엔진 입력(`Team`) 사이의 변환과 검증.
 // 이름 등 공개 정보와 능력치(관리자 전용)는 다른 컬렉션에 둔다.
 
+import { sampleHandedness } from "./handedness.ts";
+import type { Hand } from "./handedness.ts";
 import type { Batter, BatterAbilities, LineupPosition, Pitcher, PitcherAbilities, RepertoireEntry, Team } from "../engine/types.ts";
 
 export interface TeamDoc {
@@ -17,9 +19,12 @@ export type PitcherRole = (typeof PITCHER_ROLES)[number];
 
 export const LINEUP_POSITIONS: readonly LineupPosition[] = [2, 3, 4, 5, 6, 7, 8, 9, "DH"];
 
+/** 좌우 투타(`throws`·`bats`)는 나중에 추가한 값이라 예전 문서에는 없을 수 있다 */
 export type PlayerDoc =
-  | { id: string; teamId: string; name: string; kind: "batter"; lineupOrder: number; position: LineupPosition }
-  | { id: string; teamId: string; name: string; kind: "pitcher"; role: PitcherRole };
+  { id: string; teamId: string; name: string; throws?: Hand; bats?: Hand } & (
+    | { kind: "batter"; lineupOrder: number; position: LineupPosition }
+    | { kind: "pitcher"; role: PitcherRole }
+  );
 
 export type AbilityDoc =
   | { playerId: string; teamId: string; kind: "batter"; abilities: BatterAbilities }
@@ -39,7 +44,10 @@ export function leagueToDocs(league: Team[]): LeagueDocs {
   league.forEach((t, i) => {
     out.teams.push({ id: t.id, name: t.name, order: i + 1, stadiumName: "" });
     t.lineup.forEach((b, n) => {
-      out.players.push({ id: b.id, teamId: t.id, name: b.name, kind: "batter", lineupOrder: n + 1, position: b.position });
+      out.players.push({
+        id: b.id, teamId: t.id, name: b.name, kind: "batter", lineupOrder: n + 1, position: b.position,
+        ...sampleHandedness(b.id, { kind: "batter", position: b.position }),
+      });
       out.abilities.push({ playerId: b.id, teamId: t.id, kind: "batter", abilities: { ...b.abilities } });
     });
     const staff: Array<[PitcherRole, Pitcher]> = [
@@ -48,7 +56,7 @@ export function leagueToDocs(league: Team[]): LeagueDocs {
       ["CL", t.closer],
     ];
     for (const [role, p] of staff) {
-      out.players.push({ id: p.id, teamId: t.id, name: p.name, kind: "pitcher", role });
+      out.players.push({ id: p.id, teamId: t.id, name: p.name, kind: "pitcher", role, ...sampleHandedness(p.id, { kind: "pitcher" }) });
       out.abilities.push({
         playerId: p.id, teamId: t.id, kind: "pitcher", abilities: { ...p.abilities },
         repertoire: p.repertoire.map((r) => ({ ...r })),
@@ -86,6 +94,7 @@ export function validateRoster(players: PlayerDoc[], abilities: AbilityDoc[]): s
     if (!name) errors.push(`이름이 비어 있습니다: ${p.id}`);
     else if (names.has(name)) errors.push(`팀 안에서 이름이 겹칩니다: ${name}`);
     names.add(name);
+    if ([p.throws, p.bats].some((h) => h !== undefined && h !== "L" && h !== "R")) errors.push(`${label(p)}: 투타는 좌 또는 우여야 합니다`);
 
     const a = abilities.find((x) => x.playerId === p.id);
     if (!a || a.kind !== p.kind) {

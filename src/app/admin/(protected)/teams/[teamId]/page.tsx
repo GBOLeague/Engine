@@ -10,6 +10,8 @@ import {
 } from "../../../../../league/leagueDocs.ts";
 import type { AbilityDoc, PitcherRole, PlayerDoc, TeamDoc } from "../../../../../league/leagueDocs.ts";
 import type { LineupPosition } from "../../../../../engine/types.ts";
+import { HAND_NAME } from "../../../../../league/handedness.ts";
+import type { Hand } from "../../../../../league/handedness.ts";
 import { loadLeagueDocs, saveTeam } from "../../../../../lib/firebase/leagueData.ts";
 import { errorText, useAsync } from "../../../../../lib/useAsync.ts";
 
@@ -49,7 +51,7 @@ export default function TeamPage() {
     setDirty(true);
     setSaved(false);
   }
-  const editPlayer = (id: string, patch: Partial<{ name: string; lineupOrder: number; position: LineupPosition; role: PitcherRole }>) =>
+  const editPlayer = (id: string, patch: Partial<{ name: string; lineupOrder: number; position: LineupPosition; role: PitcherRole; throws: Hand; bats: Hand }>) =>
     change((d) => Object.assign(d.players.find((p) => p.id === id)!, patch));
   const editAbility = (id: string, key: string, value: string) =>
     change((d) => {
@@ -105,6 +107,17 @@ export default function TeamPage() {
     </td>
   );
 
+  const handCells = (p: PlayerDoc) =>
+    (["throws", "bats"] as const).map((key) => (
+      <td key={key} className="px-1 py-1">
+        <select aria-label={`${p.name} ${key === "throws" ? "투" : "타"}`} value={p[key] ?? ""} onChange={(e) => editPlayer(p.id, { [key]: (e.target.value || undefined) as Hand })} className={inputClass}>
+          {!p[key] && <option value="">-</option>}
+          <option value="R">{HAND_NAME.R}{key === "throws" ? "투" : "타"}</option>
+          <option value="L">{HAND_NAME.L}{key === "throws" ? "투" : "타"}</option>
+        </select>
+      </td>
+    ));
+
   // 화면을 연 시점의 순서를 유지해, 타순·역할을 바꾸는 중에 행이 움직이지 않게 한다
   const batters = draft.players.filter((p) => p.kind === "batter");
   const pitchers = draft.players.filter((p) => p.kind === "pitcher");
@@ -135,7 +148,7 @@ export default function TeamPage() {
         </ul>
       )}
 
-      <Roster title="타자" head={["타순", "수비", "이름", ...BATTER_ABILITY_KEYS.map((k) => ABILITY_NAME[k])]}>
+      <Roster title="타자" head={["타순", "수비", "이름", "투", "타", ...BATTER_ABILITY_KEYS.map((k) => ABILITY_NAME[k])]}>
         {byOriginal(batters).map((p) => p.kind === "batter" && (
           <tr key={p.id} className="border-t border-neutral-100">
             <td className="px-1 py-1">
@@ -149,12 +162,13 @@ export default function TeamPage() {
               </select>
             </td>
             {nameCell(p)}
+            {handCells(p)}
             {abilityCells(p, BATTER_ABILITY_KEYS)}
           </tr>
         ))}
       </Roster>
 
-      <Roster title="투수" head={["역할", "이름", ...PITCHER_ABILITY_KEYS.map((k) => ABILITY_NAME[k])]}>
+      <Roster title="투수" head={["역할", "이름", "투", "타", ...PITCHER_ABILITY_KEYS.map((k) => ABILITY_NAME[k])]}>
         {byOriginal(pitchers).map((p) => p.kind === "pitcher" && (
           <tr key={p.id} className="border-t border-neutral-100">
             <td className="px-1 py-1">
@@ -163,6 +177,7 @@ export default function TeamPage() {
               </select>
             </td>
             {nameCell(p)}
+            {handCells(p)}
             {abilityCells(p, PITCHER_ABILITY_KEYS)}
           </tr>
         ))}

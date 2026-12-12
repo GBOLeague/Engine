@@ -6,6 +6,7 @@ import { leagueToDocs } from "../../league/leagueDocs.ts";
 import type { AbilityDoc, LeagueDocs, PlayerDoc, TeamDoc } from "../../league/leagueDocs.ts";
 import type { GameDoc, SeasonDoc } from "../../league/seasonDocs.ts";
 import { generateLeague } from "../../engine/teams.ts";
+import { sampleHandedness } from "../../league/handedness.ts";
 
 async function all<T>(name: string): Promise<T[]> {
   const snap = await getDocs(collection(firebaseDb(), name));
@@ -36,6 +37,24 @@ export async function seedSampleLeague(leagueSeed: string): Promise<void> {
   for (const t of docs.teams) batch.set(doc(db, "teams", t.id), t);
   for (const p of docs.players) batch.set(doc(db, "players", p.id), p);
   for (const a of docs.abilities) batch.set(doc(db, "playerAbilities", a.playerId), a);
+  await batch.commit();
+}
+
+const missingHands = (p: PlayerDoc) => !p.throws || !p.bats;
+
+/** 좌우 투타가 없는 선수 수 */
+export async function countMissingHands(): Promise<number> {
+  return (await all<PlayerDoc>("players")).filter(missingHands).length;
+}
+
+/** 좌우 투타가 없는 선수에게만 샘플 값을 채운다. 이미 있는 값은 바꾸지 않는다. */
+export async function fillHandedness(): Promise<void> {
+  const db = firebaseDb();
+  const batch = writeBatch(db);
+  for (const p of (await all<PlayerDoc>("players")).filter(missingHands)) {
+    const sample = sampleHandedness(p.id, p.kind === "batter" ? { kind: "batter", position: p.position } : { kind: "pitcher" });
+    batch.set(doc(db, "players", p.id), { ...p, throws: p.throws ?? sample.throws, bats: p.bats ?? sample.bats });
+  }
   await batch.commit();
 }
 

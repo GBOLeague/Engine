@@ -230,7 +230,7 @@ Firestore를 기본 저장소로 사용한다. 아래 컬렉션은 초기 후보
 2. 경기 하나의 실행 흐름 `runScheduledGame`과 순서대로 일괄 실행하는 `runGamesInOrder`(`src/store/runScheduledGame.ts`) — **완료**. 테스트(`src/store/store.test.ts`): 정상 확정, 저장 시드·스냅샷으로 재현, 순서 위반 거부, 중복 실행 거부, 실패 후 재개가 직접 실행과 같은 결과, 검증 실패 시 미확정, 늦은 실행자 확정 거부, `COMPLETED` 불변, 잘못된 확정 내용 거부, 실패 지점부터 일괄 재개
 3. Firestore 구현(`src/server/firestoreStore.ts`, Admin SDK)과 저장된 구단·선수·일정으로 다음 경기들을 확정하는 `runNextGames`(`src/server/runSeason.ts`) — **완료**. 메모리 구현과 같은 시나리오(`src/store/storeScenarios.ts`)를 에뮬레이터에서 통과
 4. 보안 규칙(§7.6) — **완료**. 에뮬레이터 시험 `src/server/rules.emu.ts`
-5. 실제 프로젝트에서 실행하는 서버(Cloud Function, Blaze 필요)와 파생 집계(§7.5) — **미구현**
+5. 실제 프로젝트에서 실행하는 서버(Cloud Function, Blaze 필요)와 파생 집계(§7.5) — 파생 집계는 `src/league/aggregate.ts`·`src/server/aggregateSeason.ts`로 **완료**(`standings` 컬렉션을 따로 두지 않고 `seasonStats` 문서에 순위를 함께 저장), Cloud Function은 **미구현**
 
 에뮬레이터 시험은 `npm run test:emu`(Java 21 이상)로 실행한다. `demo-gbo` 프로젝트를 써서 실제 Firebase에 접속하지 않는다.
 
@@ -243,7 +243,7 @@ Firestore를 기본 저장소로 사용한다. 아래 컬렉션은 초기 후보
 | 문서 | 읽기 / 쓰기 | 필드 |
 |---|---|---|
 | `teams/{teamId}` | 공개 / 관리자 | `id`, `name`, `order`, `stadiumName`(미정이면 빈 문자열) |
-| `players/{playerId}` | 공개 / 관리자 | `id`, `teamId`, `name`, `kind`; 타자는 `lineupOrder`·`position`, 투수는 `role`(`SP1`~`SP5`, `RP1`~`RP4`, `CL`) |
+| `players/{playerId}` | 공개 / 관리자 | `id`, `teamId`, `name`, `throws`·`bats`(`L`/`R`, 스위치 없음, 표시용. 엔진은 쓰지 않음), `kind`; 타자는 `lineupOrder`·`position`, 투수는 `role`(`SP1`~`SP5`, `RP1`~`RP4`, `CL`) |
 | `playerAbilities/{playerId}` | 관리자 / 관리자 | `playerId`, `teamId`, `kind`, `abilities`, 투수는 `repertoire` |
 | `seasons/{seasonId}` | 공개 / 관리자 | `id`, `name`, `startDate`, `revealTime`(KST), `totalGames` |
 | `games/{gameId}` | 공개 / 관리자 | `id`, `seasonId`, `sequenceNo`, `date`, `week`, `slot`, `homeTeamId`, `awayTeamId`, `stadiumId`, `revealAt`(epoch ms) |
@@ -256,6 +256,12 @@ Firestore를 기본 저장소로 사용한다. 아래 컬렉션은 초기 후보
 
 - `/`(날짜별 일정·결과), `/games/{gameId}`(이닝별 득점, 타자·투수 기록). 읽기 코드는 `src/lib/firebase/publicData.ts`다.
 - 공개 시각 전 경기는 결과를 요청하지 않는다. 타석 목록은 `gameId`와 `revealAt`(일정 문서의 값)을 함께 조건으로 걸어야 규칙을 통과한다.
-- `npm run dev:emu`는 에뮬레이터에 시험 시즌(90경기 확정)을 넣고 개발 서버를 띄운다. 실제 프로젝트를 읽지 않으며 관리자 로그인은 되지 않는다.
-- 문자중계, 순위, 기록실, 구단·선수 페이지는 아직 없다. 상세 화면의 공개는 결과 전체가 한 번에 보이며, 중계 진행에 맞춰 숨기는 것은 문자중계에서 정한다.
+- `npm run dev:emu`는 에뮬레이터에 시험 시즌(90경기 확정, 가장 최근 경기일은 중계 중)을 넣고 개발 서버를 띄운다. 실제 프로젝트를 읽지 않으며 관리자 로그인은 되지 않는다.
+- 문자중계: `src/broadcast/replay.ts`가 타석 기록을 `offsetMs` 순서의 장면으로 바꾸고, 화면은 `now - revealAt`까지의 장면만 보여 준다. 투구 직전 카운트·아웃·주자·점수가 기록과 일치하는지 `replay.test.ts`로 검증한다.
+- 중계가 끝나기 전(`revealAt + durationMs`)에는 목록과 상세에서 최종 점수·기록을 숨긴다. 데이터는 공개 시각에 읽을 수 있게 되므로 화면 차원의 스포일러 방지다.
+- 시각은 방문자 PC 시계를 쓴다.
+- 순위(`/standings`)·기록실(`/records`)은 `seasonStats` 가운데 읽기 허용된 가장 최근 문서 하나를 읽는다. `gameRecords`·`seasonStats`의 `revealAt`은 **문자중계가 끝나는 시각**이다. 기록실은 선수 이름 때문에 `players` 전체도 읽는다.
+- 집계(`src/server/aggregateSeason.ts`)는 `runNextGames` 뒤에 실행하며, 아직 `gameRecords`가 없는 경기를 모두 처리한 뒤 날짜별 `seasonStats`를 원본에서 다시 계산해 덮어쓴다. 실패는 `aggregationError`로 돌려주며 경기 확정은 유지한다.
+- 기록실의 규정 타석(팀 경기 × 3.1)·규정 이닝(팀 경기 × 1)은 임시 기준이다. 자책점 구분이 없어 평균자책점 대신 9이닝당 실점을 보여 준다.
+- 구단·선수 페이지는 아직 없다.
 

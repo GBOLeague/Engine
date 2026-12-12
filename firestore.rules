@@ -53,6 +53,16 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // 파생 집계(경기별 선수 기록, 날짜까지의 순위·누적): revealAt(문자중계 종료 시각) 이후에만 읽는다
+    match /gameRecords/{id} {
+      allow read: if isAdmin() || revealed();
+      allow write: if false;
+    }
+    match /seasonStats/{id} {
+      allow read: if isAdmin() || revealed();
+      allow write: if false;
+    }
+
     // 시즌 진행(시즌 시드·다음 순번): 관리자 읽기 전용, 쓰기는 서버만
     match /seasonRuns/{id} {
       allow read: if isAdmin();

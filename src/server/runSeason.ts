@@ -14,13 +14,15 @@ import { availableBullpen, BULLPEN_REST, dayNumber } from "../league/bullpen.ts"
 import type { Outing } from "../league/bullpen.ts";
 import { runGamesInOrder } from "../store/runScheduledGame.ts";
 import type { RunDeps, WeekSummary } from "../store/runScheduledGame.ts";
+import { aggregateSeason } from "./aggregateSeason.ts";
 import { ensureSeasonRun, FirestoreGameStore } from "./firestoreStore.ts";
 
 async function all<T>(db: Firestore, name: string): Promise<T[]> {
   return (await db.collection(name).get()).docs.map((d) => d.data() as T);
 }
 
-export async function runNextGames(db: Firestore, seasonId: string, count: number): Promise<WeekSummary> {
+/** `aggregationError`가 있으면 경기는 확정됐지만 순위·기록 집계가 실패한 것이다. 다음 실행에서 다시 계산한다 */
+export async function runNextGames(db: Firestore, seasonId: string, count: number): Promise<WeekSummary & { aggregationError?: string }> {
   const [teams, players, abilities, gameSnap] = await Promise.all([
     all<TeamDoc>(db, "teams"), all<PlayerDoc>(db, "players"), all<AbilityDoc>(db, "playerAbilities"),
     db.collection("games").where("seasonId", "==", seasonId).get(),
@@ -63,5 +65,11 @@ export async function runNextGames(db: Firestore, seasonId: string, count: numbe
       };
     },
   };
-  return runGamesInOrder(store, deps, ids);
+  const summary = await runGamesInOrder(store, deps, ids);
+  try {
+    await aggregateSeason(db, seasonId);
+  } catch (e) {
+    return { ...summary, aggregationError: e instanceof Error ? e.message : String(e) };
+  }
+  return summary;
 }

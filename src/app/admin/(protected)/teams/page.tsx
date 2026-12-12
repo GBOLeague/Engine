@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { loadTeams, seedSampleLeague } from "../../../../lib/firebase/leagueData.ts";
+import { countMissingHands, fillHandedness, loadTeams, seedSampleLeague } from "../../../../lib/firebase/leagueData.ts";
 import { errorText, useAsync } from "../../../../lib/useAsync.ts";
 
 export default function TeamsPage() {
@@ -10,6 +10,21 @@ export default function TeamsPage() {
   const [seed, setSeed] = useState("gbo-league-1");
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState("");
+
+  const hands = useAsync(countMissingHands);
+
+  async function fillHands() {
+    setBusy(true);
+    setActionError("");
+    try {
+      await fillHandedness();
+      hands.reload();
+    } catch (e) {
+      setActionError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function seedLeague() {
     setBusy(true);
@@ -44,6 +59,17 @@ export default function TeamsPage() {
             {busy ? "만드는 중…" : "샘플 리그 만들기"}
           </button>
           {actionError && <p role="alert" className="mt-2 text-sm text-red-700">{actionError}</p>}
+        </div>
+      )}
+
+      {teams && teams.length > 0 && !!hands.data && (
+        <div className="mt-4 rounded border border-amber-300 bg-amber-50 p-4 text-sm">
+          <p>좌우 투타가 없는 선수가 {hands.data}명 있습니다.</p>
+          <p className="mt-1 text-neutral-500">샘플 값으로 채운 뒤 구단 화면에서 고칠 수 있습니다. 이미 있는 값은 바꾸지 않습니다.</p>
+          <button onClick={fillHands} disabled={busy} className="mt-2 rounded bg-neutral-900 px-3 py-2 text-white disabled:opacity-50">
+            {busy ? "채우는 중…" : "좌우 투타 채우기"}
+          </button>
+          {actionError && <p role="alert" className="mt-2 text-red-700">{actionError}</p>}
         </div>
       )}
 

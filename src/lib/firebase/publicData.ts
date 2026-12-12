@@ -6,6 +6,7 @@ import { firebaseDb } from "./client.ts";
 import { loadTeams } from "./leagueData.ts";
 import type { AtBat } from "../../model/atBat.ts";
 import type { PlayerDoc } from "../../league/leagueDocs.ts";
+import type { SeasonStatsDoc } from "../../league/aggregate.ts";
 import type { GameDoc } from "../../league/seasonDocs.ts";
 import type { GameResultDoc } from "../../store/types.ts";
 
@@ -50,6 +51,28 @@ export async function loadDay(requested: string | null) {
     today.sort((a, b) => a.slot - b.slot).map(async (game) => ({ game, result: await loadResult(game) })),
   );
   return { teams, date, prev: before[0]?.date ?? null, next: after[0]?.date ?? null, games: list };
+}
+
+/** 중계가 끝난 가장 최근 날짜까지의 순위·누적 기록. 아직 없으면 null */
+async function loadSeasonStats(): Promise<SeasonStatsDoc | null> {
+  // 규칙은 서버 시각으로 판단하므로, 방문자 PC 시계가 조금 빨라도 거부되지 않게 1분 여유를 둔다
+  const snap = await getDocs(query(
+    collection(firebaseDb(), "seasonStats"),
+    where("revealAt", "<=", Date.now() - 60_000), orderBy("revealAt", "desc"), limit(1),
+  ));
+  return (snap.docs[0]?.data() as SeasonStatsDoc | undefined) ?? null;
+}
+
+export async function loadStandings() {
+  const [teams, stats] = await Promise.all([loadTeams(), loadSeasonStats()]);
+  return { teams, stats };
+}
+
+export async function loadRecords() {
+  const [teams, stats, players] = await Promise.all([
+    loadTeams(), loadSeasonStats(), getDocs(collection(firebaseDb(), "players")),
+  ]);
+  return { teams, stats, players: players.docs.map((d) => d.data() as PlayerDoc) };
 }
 
 export async function loadGame(gameId: string) {
