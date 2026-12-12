@@ -263,5 +263,5 @@ Firestore를 기본 저장소로 사용한다. 아래 컬렉션은 초기 후보
 - 순위(`/standings`)·기록실(`/records`)은 `seasonStats` 가운데 읽기 허용된 가장 최근 문서 하나를 읽는다. `gameRecords`·`seasonStats`의 `revealAt`은 **문자중계가 끝나는 시각**이다. 기록실은 선수 이름 때문에 `players` 전체도 읽는다.
 - 집계(`src/server/aggregateSeason.ts`)는 `runNextGames` 뒤에 실행하며, 아직 `gameRecords`가 없는 경기를 모두 처리한 뒤 날짜별 `seasonStats`를 원본에서 다시 계산해 덮어쓴다. 실패는 `aggregationError`로 돌려주며 경기 확정은 유지한다.
 - 기록실의 규정 타석(팀 경기 × 3.1)·규정 이닝(팀 경기 × 1)은 임시 기준이다. 자책점 구분이 없어 평균자책점 대신 9이닝당 실점을 보여 준다.
-- 구단·선수 페이지는 아직 없다.
+- 구단(`/teams`, `/teams/{teamId}`)·선수(`/players/{playerId}`) 페이지는 같은 `seasonStats`와 구단·선수 문서를 읽는다. 능력치는 관리자 전용이라 보여 주지 않는다. 선수의 경기별 기록은 아직 없다.
 

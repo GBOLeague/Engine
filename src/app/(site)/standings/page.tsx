@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { loadStandings } from "../../../lib/firebase/publicData.ts";
 import { useAsync } from "../../../lib/useAsync.ts";
 import { dateText } from "../format.ts";
@@ -28,7 +29,7 @@ export default function StandingsPage() {
             {stats.standings.map((t) => (
               <tr key={t.teamId} className={`border-b border-neutral-100 ${t.rank === 5 ? "!border-neutral-400" : ""}`}>
                 <td className="px-2 py-2">{t.rank}</td>
-                <td className="px-2 py-2 text-left font-medium">{name.get(t.teamId) ?? t.teamId}</td>
+                <td className="px-2 py-2 text-left font-medium"><Link href={`/teams/${t.teamId}`} className="hover:underline">{name.get(t.teamId) ?? t.teamId}</Link></td>
                 <td className="px-2 py-2">{t.wins + t.losses + t.draws}</td>
                 <td className="px-2 py-2">{t.wins}</td>
                 <td className="px-2 py-2">{t.losses}</td>

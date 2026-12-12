@@ -75,6 +75,25 @@ export async function loadRecords() {
   return { teams, stats, players: players.docs.map((d) => d.data() as PlayerDoc) };
 }
 
+/** 구단 페이지: 소속 선수와 누적 기록 */
+export async function loadTeam(teamId: string) {
+  const [teams, stats, players] = await Promise.all([
+    loadTeams(), loadSeasonStats(),
+    getDocs(query(collection(firebaseDb(), "players"), where("teamId", "==", teamId))),
+  ]);
+  const team = teams.find((t) => t.id === teamId);
+  return team ? { team, stats, players: players.docs.map((d) => d.data() as PlayerDoc) } : null;
+}
+
+export async function loadPlayer(playerId: string) {
+  const [snap, teams, stats] = await Promise.all([
+    getDoc(doc(firebaseDb(), "players", playerId)), loadTeams(), loadSeasonStats(),
+  ]);
+  if (!snap.exists()) return null;
+  const player = snap.data() as PlayerDoc;
+  return { player, team: teams.find((t) => t.id === player.teamId), stats };
+}
+
 export async function loadGame(gameId: string) {
   const db = firebaseDb();
   const snap = await getDoc(doc(db, "games", gameId));
