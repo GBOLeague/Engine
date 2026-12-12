@@ -1,0 +1,74 @@
+// 공개 화면이 읽는 데이터. 공개 시각 전의 결과는 보안 규칙이 막으며, 여기서는 요청 자체를 보내지 않는다.
+
+import { collection, doc, getDoc, getDocs, limit, orderBy, query, where } from "firebase/firestore";
+import type { QueryConstraint } from "firebase/firestore";
+import { firebaseDb } from "./client.ts";
+import { loadTeams } from "./leagueData.ts";
+import type { AtBat } from "../../model/atBat.ts";
+import type { PlayerDoc } from "../../league/leagueDocs.ts";
+import type { GameDoc } from "../../league/seasonDocs.ts";
+import type { GameResultDoc } from "../../store/types.ts";
+
+export const isRevealed = (g: GameDoc) => g.revealAt <= Date.now();
+
+async function games(...constraints: QueryConstraint[]): Promise<GameDoc[]> {
+  const snap = await getDocs(query(collection(firebaseDb(), "games"), ...constraints));
+  return snap.docs.map((d) => d.data() as GameDoc);
+}
+
+/** 공개 시각이 지난 경기의 결과. 아직 실행되지 않은 경기는 null */
+async function loadResult(g: GameDoc): Promise<GameResultDoc | null> {
+  if (!isRevealed(g)) return null;
+  try {
+    const snap = await getDoc(doc(firebaseDb(), "gameResults", g.id));
+    return snap.exists() ? (snap.data() as GameResultDoc) : null;
+  } catch (e) {
+    // 문서가 없으면 규칙이 revealAt을 확인할 수 없어 거부한다
+    if ((e as { code?: string }).code === "permission-denied") return null;
+    throw e;
+  }
+}
+
+/** 날짜를 지정하지 않았을 때: 가장 최근에 공개된 경기일, 없으면 첫 경기일 */
+async function defaultDate(): Promise<string | null> {
+  const [latest] = await games(where("revealAt", "<=", Date.now()), orderBy("revealAt", "desc"), limit(1));
+  if (latest) return latest.date;
+  const [first] = await games(orderBy("revealAt"), limit(1));
+  return first?.date ?? null;
+}
+
+export async function loadDay(requested: string | null) {
+  const date = requested ?? (await defaultDate());
+  const teams = await loadTeams();
+  if (!date) return { teams, date: null, prev: null, next: null, games: [] };
+  const [today, before, after] = await Promise.all([
+    games(where("date", "==", date)),
+    games(where("date", "<", date), orderBy("date", "desc"), limit(1)),
+    games(where("date", ">", date), orderBy("date"), limit(1)),
+  ]);
+  const list = await Promise.all(
+    today.sort((a, b) => a.slot - b.slot).map(async (game) => ({ game, result: await loadResult(game) })),
+  );
+  return { teams, date, prev: before[0]?.date ?? null, next: after[0]?.date ?? null, games: list };
+}
+
+export async function loadGame(gameId: string) {
+  const db = firebaseDb();
+  const snap = await getDoc(doc(db, "games", gameId));
+  if (!snap.exists()) return null;
+  const game = snap.data() as GameDoc;
+  const teams = await loadTeams();
+  const result = await loadResult(game);
+  if (!result) return { game, teams, result: null, atBats: [] as AtBat[], players: [] as PlayerDoc[] };
+
+  const [events, players] = await Promise.all([
+    // revealAt 조건이 있어야 규칙이 목록 조회를 허용한다
+    getDocs(query(collection(db, "gameEvents"), where("gameId", "==", gameId), where("revealAt", "==", game.revealAt))),
+    getDocs(query(collection(db, "players"), where("teamId", "in", [game.homeTeamId, game.awayTeamId]))),
+  ]);
+  return {
+    game, teams, result,
+    atBats: events.docs.map((d) => d.data() as AtBat).sort((a, b) => a.atBatNo - b.atBatNo),
+    players: players.docs.map((d) => d.data() as PlayerDoc),
+  };
+}

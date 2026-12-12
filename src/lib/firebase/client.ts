@@ -5,10 +5,15 @@
 import { getApp, getApps, initializeApp } from "firebase/app";
 import type { FirebaseApp } from "firebase/app";
 import { getAuth } from "firebase/auth";
-import { getFirestore } from "firebase/firestore";
+import { connectFirestoreEmulator, getFirestore } from "firebase/firestore";
+import type { Firestore } from "firebase/firestore";
+
+/** 값이 있으면(`npm run dev:emu`) 실제 프로젝트 대신 로컬 Firestore 에뮬레이터를 읽는다. 로그인은 되지 않는다 */
+const EMULATOR = process.env.NEXT_PUBLIC_FIRESTORE_EMULATOR;
 
 function app(): FirebaseApp {
   if (getApps().length > 0) return getApp();
+  if (EMULATOR) return initializeApp({ apiKey: "demo", projectId: "demo-gbo" });
   const config = {
     apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
     authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
@@ -24,4 +29,13 @@ function app(): FirebaseApp {
 }
 
 export const firebaseAuth = () => getAuth(app());
-export const firebaseDb = () => getFirestore(app());
+let db: Firestore | null = null;
+export function firebaseDb(): Firestore {
+  if (db) return db;
+  db = getFirestore(app());
+  if (EMULATOR) {
+    const [host, port] = EMULATOR.split(":");
+    connectFirestoreEmulator(db, host, Number(port));
+  }
+  return db;
+}

@@ -1,4 +1,5 @@
-// Firestore 에뮬레이터를 띄운 채 테스트를 실행한다. 에뮬레이터는 Java 21 이상이 필요하다.
+// Firestore 에뮬레이터를 띄운 채 테스트(기본) 또는 시험 데이터가 든 개발 서버(`dev`)를 실행한다.
+// 에뮬레이터는 Java 21 이상이 필요하다.
 // 프로젝트 ID는 demo- 접두사라 실제 Firebase 프로젝트에 접속하지 않는다(로그인·비용 없음).
 
 import { execFileSync, spawnSync } from "node:child_process";
@@ -33,7 +34,11 @@ if (javaDir) {
   const key = Object.keys(env).find((k) => k.toLowerCase() === "path") ?? "PATH";
   env[key] = javaDir + delimiter + env[key];
 }
-const script = "node --experimental-strip-types --no-warnings --test --test-concurrency=1 \"src/**/*.emu.ts\"";
+let script = "node --experimental-strip-types --no-warnings --test --test-concurrency=1 \"src/**/*.emu.ts\"";
+if (process.argv[2] === "dev") {
+  env.NEXT_PUBLIC_FIRESTORE_EMULATOR = "127.0.0.1:8085"; // firebase.json의 포트
+  script = "node --experimental-strip-types --no-warnings src/server/seedDemo.ts && npx next dev";
+}
 execFileSync(
   process.execPath,
   ["node_modules/firebase-tools/lib/bin/firebase.js", "emulators:exec", "--only", "firestore", "--project", "demo-gbo", script],

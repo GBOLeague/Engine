@@ -1,7 +1,6 @@
 // 박스스코어: 타석 기록에서 파생해 집계한다 (기록은 원본, 통계는 파생).
 // v0.1 단순화: 투수 실점은 자책 구분 없이 "해당 타석의 투수"에게 기록한다(승계 주자 책임 구분은 추후).
 
-import type { GameResult } from "./game.ts";
 import type { AtBat } from "../model/atBat.ts";
 import type { AtBatOutcome } from "../model/play.ts";
 
@@ -48,7 +47,7 @@ const NOT_AT_BAT: ReadonlySet<AtBatOutcome> = new Set<AtBatOutcome>([
 export const isHit = (o: AtBatOutcome) => HITS.has(o);
 export const isAtBat = (o: AtBatOutcome) => !NOT_AT_BAT.has(o);
 
-export function deriveBoxScore(g: GameResult): BoxScore {
+export function deriveBoxScore(g: { atBats: AtBat[] }): BoxScore {
   const batters = new Map<string, BattingLine>();
   const pitchers = new Map<string, PitchingLine>();
   const order: Record<"away" | "home", { bat: string[]; pit: string[] }> = {
