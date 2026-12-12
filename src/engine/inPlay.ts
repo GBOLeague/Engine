@@ -316,7 +316,7 @@ function resolveBunt(a: InPlayInput, rng: Rng): InPlayResolution {
   const defAdj = (fieldDef - 50) * 0.002;
 
   // 번트 팝업: 포구되면 타자 아웃
-  if (classifyBattedBall(bb) === "POPUP") {
+  if (classifyBattedBall(bb) === "POP_UP") {
     return finalize(outs, {
       outcome: "POPOUT", moves: [mv(bid, "BATTER", "OUT", "BATTED_BALL")], rbiRaw: 0,
       fielder: fielder === 3 ? 1 : fielder,

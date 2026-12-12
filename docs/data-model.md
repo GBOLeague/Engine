@@ -218,7 +218,7 @@ Firestore를 기본 저장소로 사용한다. 아래 컬렉션은 초기 후보
 
 ### 7.6 보안 규칙 요점
 
-- 모든 쓰기는 관리자(Authentication 커스텀 클레임) 또는 Cloud Function 서비스 계정만 가능하다. 클라이언트 쓰기는 없다.
+- 관리자 = `admins/{uid}` 문서가 있는 로그인 사용자다(콘솔에서만 등록, 서비스 계정 키 불필요). 구단·선수·일정은 관리자가 클라이언트에서 쓰고, `gameResults`·`gameEvents`·`gameRuns`는 서버(Cloud Function)만 쓴다. 규칙 파일은 `firestore.rules`.
 - `gameResults`, `gameEvents`: `request.time >= resource.data.revealAt`일 때만 읽기 허용.
 - `gameRuns`: 관리자만 읽기. `COMPLETED` 문서의 갱신·삭제는 규칙으로 거부한다.
 - 규칙은 Firebase 에뮬레이터로 시험한다. 지금 환경에는 Firebase 패키지가 없어 에뮬레이터 시험은 1단계(Firebase 연결) 이후에 한다.
@@ -229,3 +229,18 @@ Firestore를 기본 저장소로 사용한다. 아래 컬렉션은 초기 후보
 2. 경기 하나의 실행 흐름 `runScheduledGame`과 순서대로 일괄 실행하는 `runGamesInOrder`(`src/store/runScheduledGame.ts`) — **완료**. 테스트(`src/store/store.test.ts`): 정상 확정, 저장 시드·스냅샷으로 재현, 순서 위반 거부, 중복 실행 거부, 실패 후 재개가 직접 실행과 같은 결과, 검증 실패 시 미확정, 늦은 실행자 확정 거부, `COMPLETED` 불변, 잘못된 확정 내용 거부, 실패 지점부터 일괄 재개
 3. Firestore 구현은 같은 인터페이스와 같은 테스트 시나리오로 붙인다 — **미구현**(1단계 Firebase 연결 이후, 에뮬레이터 필요)
 4. 파생 집계(§7.5)와 보안 규칙(§7.6) — **미구현**
+
+## 8. 구단·선수·일정 문서 (2단계 구현)
+
+| 문서 | 읽기 / 쓰기 | 필드 |
+|---|---|---|
+| `teams/{teamId}` | 공개 / 관리자 | `id`, `name`, `order`, `stadiumName`(미정이면 빈 문자열) |
+| `players/{playerId}` | 공개 / 관리자 | `id`, `teamId`, `name`, `kind`; 타자는 `lineupOrder`·`position`, 투수는 `role`(`SP1`~`SP5`, `RP1`~`RP4`, `CL`) |
+| `playerAbilities/{playerId}` | 관리자 / 관리자 | `playerId`, `teamId`, `kind`, `abilities`, 투수는 `repertoire` |
+| `seasons/{seasonId}` | 공개 / 관리자 | `id`, `name`, `startDate`, `revealTime`(KST), `totalGames` |
+| `games/{gameId}` | 공개 / 관리자 | `id`, `seasonId`, `sequenceNo`, `date`, `week`, `slot`, `homeTeamId`, `awayTeamId`, `stadiumId`, `revealAt`(epoch ms) |
+
+- 변환·검증 코드는 `src/league/leagueDocs.ts`, `src/league/seasonDocs.ts`다. `docsToLeague`가 문서에서 엔진 입력(`Team`)을 만든다.
+- 선수단 구성은 구단당 19명 고정(타자 9, 선발 5, 불펜 4, 마무리 1)이다. 선수 추가·삭제와 벤치는 엔진이 지원하지 않아 아직 없다.
+- 경기 시드는 일정 문서에 두지 않는다. 서버가 `gameRuns`를 만들 때 시즌 시드에서 파생해 저장한다(3단계).
+

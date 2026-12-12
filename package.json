@@ -3,8 +3,26 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --no-warnings --test \"src/**/*.test.ts\"",
     "sim": "node --experimental-strip-types --no-warnings src/cli/sim.ts",
     "rosters": "node --experimental-strip-types --no-warnings src/cli/rosters.ts"
+  },
+  "dependencies": {
+    "firebase": "^13.5.0",
+    "next": "^16.5.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/node": "^22.20.8",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.9.3"
   }
 }
