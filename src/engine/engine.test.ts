@@ -553,6 +553,14 @@ test("리그 지표가 KBO 리그 합계(목표값) 근처에 있다", () => {
   within(hr / tg, 0.95, 0.12, "팀당 홈런");
 });
 
+test("번트가 높이 뜨면 번트 팝플라이가 된다", () => {
+  const r = resolveInPlay({
+    bb: { isBunt: true, directionDeg: 0, launchAngleDeg: 60, exitSpeedKmh: 50 }, batter: league[0].lineup[0],
+    runners: { first: "R1", second: null, third: null }, outs: 0, defenseAvg: 50, buntIntent: "SAC",
+  }, createRng("bunt-pop"));
+  assert.equal(r.outcome, "POPOUT");
+});
+
 test("고정 시드 회귀: 알고리즘이 바뀌면 이 값이 바뀐다 (시즌 중 엔진 동결 확인용)", () => {
   const g = play("regression-fixture", 0, 1);
   // 값은 첫 실행 결과를 고정한 것이다. 엔진을 의도적으로 바꿨다면 ENGINE_VERSION을 올리고 값을 갱신한다.

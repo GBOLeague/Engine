@@ -131,7 +131,7 @@ function assignPositions(lineup: Batter[]) {
   });
 }
 
-export function generateTeam(leagueSeed: string, index: number, teamCount = TEAM_NAMES.length): Team {
+export function generateTeam(leagueSeed: string, index: number, teamCount: number = TEAM_NAMES.length): Team {
   const rng = createRng(deriveSeed(leagueSeed, "team", index));
   const tag = `T${String(index + 1).padStart(2, "0")}`;
   const name = TEAM_NAMES[index % TEAM_NAMES.length];
