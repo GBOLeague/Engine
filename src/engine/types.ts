@@ -5,7 +5,7 @@ import type { PitchType, PlayerId, TeamId } from "../model/atBat.ts";
 import type { FielderPosition } from "../model/base.ts";
 
 /** 엔진 버전. 시즌 중에는 동결한다 (CLAUDE.md MUST 5). 경기 결과에 함께 저장한다. */
-export const ENGINE_VERSION = "0.3.1";
+export const ENGINE_VERSION = "0.4.0";
 
 export interface BatterAbilities {
   contact: number; // 컨택

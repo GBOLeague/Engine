@@ -16,6 +16,8 @@ import { generateLeague, rotationStarter } from "../engine/teams.ts";
 import { ENGINE_VERSION } from "../engine/types.ts";
 import type { Team } from "../engine/types.ts";
 import { validateGame } from "../engine/validateGame.ts";
+import { availableBullpen, dayNumber } from "../league/bullpen.ts";
+import type { Outing } from "../league/bullpen.ts";
 import { generateSchedule } from "../league/schedule.ts";
 
 const BATTING = ["contact", "power", "eye", "speed", "defense", "arm"] as const;
@@ -30,6 +32,8 @@ function runSeason(index: number): Metrics {
   const team = new Map(league.map((t) => [t.id, t]));
   const played = new Map<string, number>(), wins = new Map<string, number>(), losses = new Map<string, number>();
   const streak = new Map<string, number>();
+  const outings = new Map<string, Outing[]>();
+  const outingsOf = (id: string) => outings.get(id) ?? [];
   const bat = new Map<string, { pa: number; ab: number; h: number; hr: number; tb: number; bb: number; so: number; sb: number; rbi: number }>();
   const pit = new Map<string, { g: number; outs: number; r: number; so: number; pitches: number; run: number; bestRun: number; lastDay: number; team: string }>();
   let pa = 0, ab = 0, h = 0, tb = 0, bb = 0, hbp = 0, so = 0, hr = 0, sf = 0, runs = 0;
@@ -39,9 +43,11 @@ function runSeason(index: number): Metrics {
   for (const s of schedule) {
     const home = team.get(s.homeTeamId)!, away = team.get(s.awayTeamId)!;
     const n = (id: string) => { const v = played.get(id) ?? 0; played.set(id, v + 1); return v; };
+    const day = dayNumber(s.date);
     const g = runGame({
       gameId: s.gameId, seed: `verify-${index}-${s.gameId}`, date: s.date, stadiumId: "S", home, away,
       homeStarter: rotationStarter(home, n(home.id)), awayStarter: rotationStarter(away, n(away.id)),
+      bullpen: { home: availableBullpen(home, day, outingsOf), away: availableBullpen(away, day, outingsOf) },
     });
     if (validateGame(g).length > 0) failed++;
     const box = deriveBoxScore(g);
@@ -57,6 +63,7 @@ function runSeason(index: number): Metrics {
       }
       for (const l of box.pitching[side]) {
         const p = pit.get(l.id) ?? { g: 0, outs: 0, r: 0, so: 0, pitches: 0, run: 0, bestRun: 0, lastDay: -9, team: tid };
+        outings.set(l.id, [...outingsOf(l.id), { day, pitches: l.pitches }]);
         p.g++; p.outs += l.outs; p.r += l.r; p.so += l.so; p.pitches += l.pitches;
         // 연일 등판(월요일 휴식은 연투를 끊는다)
         p.run = p.lastDay === s.dayIndex - 1 && s.dayIndex % 6 !== 0 ? p.run + 1 : 1;

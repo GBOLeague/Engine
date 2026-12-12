@@ -4,6 +4,7 @@
 import { runGame } from "../engine/game.ts";
 import type { GameConfig, GameResult } from "../engine/game.ts";
 import { validateGame } from "../engine/validateGame.ts";
+import { deriveBoxScore } from "../engine/stats.ts";
 import type { Pitcher, Team } from "../engine/types.ts";
 import type { AtBatDoc, GameResultDoc, GameSchedule, GameStore } from "./types.ts";
 
@@ -13,6 +14,8 @@ export interface GameInput {
   away: Team;
   homeStarter: Pitcher;
   awayStarter: Pitcher;
+  /** 오늘 등판 가능한 구원·마무리 (우선순위 순) */
+  bullpen?: GameConfig["bullpen"];
 }
 
 export interface RunDeps {
@@ -37,7 +40,12 @@ export type RunOutcome =
 
 export function snapshotInput(input: GameInput) {
   const team = (t: Team) => ({ id: t.id, name: t.name, lineup: t.lineup, rotation: t.rotation, relievers: t.relievers, closer: t.closer });
-  return { home: team(input.home), away: team(input.away), homeStarterId: input.homeStarter.id, awayStarterId: input.awayStarter.id };
+  return { home: team(input.home), away: team(input.away), homeStarterId: input.homeStarter.id, awayStarterId: input.awayStarter.id, bullpen: input.bullpen ?? null };
+}
+
+function pitchingUsage(g: GameResult): GameResultDoc["pitching"] {
+  const box = deriveBoxScore(g);
+  return [...box.pitching.away, ...box.pitching.home].map((l) => ({ pitcherId: l.id, pitches: l.pitches }));
 }
 
 export async function runScheduledGame(store: GameStore, deps: RunDeps, gameId: string): Promise<RunOutcome> {
@@ -57,7 +65,7 @@ export async function runScheduledGame(store: GameStore, deps: RunDeps, gameId: 
     stage = "SIMULATE";
     const g = (deps.engine ?? runGame)({
       gameId, seed, date: sched.date, stadiumId: sched.stadiumId, home: input.home, away: input.away,
-      homeStarter: input.homeStarter, awayStarter: input.awayStarter,
+      homeStarter: input.homeStarter, awayStarter: input.awayStarter, bullpen: input.bullpen,
     });
 
     stage = "VALIDATE";
@@ -70,6 +78,7 @@ export async function runScheduledGame(store: GameStore, deps: RunDeps, gameId: 
       gameId, revealAt: sched.revealAt, score: g.score, lineScore: g.lineScore, winner: g.winner,
       totalPitches: g.totalPitches, durationMs: g.durationMs, engineVersion, seed,
       homeStarterId: input.homeStarter.id, awayStarterId: input.awayStarter.id,
+      pitching: pitchingUsage(g),
     };
     const atBats: AtBatDoc[] = g.atBats.map((ab) => ({ ...ab, revealAt: sched.revealAt }));
     const c = await store.commit(gameId, runId, { result, atBats }, deps.now());

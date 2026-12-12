@@ -569,4 +569,4 @@ test("고정 시드 회귀: 알고리즘이 바뀌면 이 값이 바뀐다 (시�
     REGRESSION_FIXTURE,
   );
 });
-const REGRESSION_FIXTURE = { away: 8, home: 3, pitches: 250, atBats: 74 };
+const REGRESSION_FIXTURE = { away: 5, home: 1, pitches: 233, atBats: 69 };

@@ -1,5 +1,6 @@
 // 저장된 구단·선수·일정을 읽어 다음 경기들을 순서대로 확정한다.
 // 경기 n의 선발은 그 구단이 앞서 치른 경기 수로 정한다(5인 로테이션).
+// 구원 투수는 앞선 며칠의 확정 결과를 보고 휴식 규칙을 적용한다.
 
 import { randomUUID } from "node:crypto";
 import type { Firestore } from "firebase-admin/firestore";
@@ -9,6 +10,8 @@ import type { Team } from "../engine/types.ts";
 import { docsToLeague } from "../league/leagueDocs.ts";
 import type { AbilityDoc, PlayerDoc, TeamDoc } from "../league/leagueDocs.ts";
 import type { GameDoc } from "../league/seasonDocs.ts";
+import { availableBullpen, BULLPEN_REST, dayNumber } from "../league/bullpen.ts";
+import type { Outing } from "../league/bullpen.ts";
 import { runGamesInOrder } from "../store/runScheduledGame.ts";
 import type { RunDeps, WeekSummary } from "../store/runScheduledGame.ts";
 import { ensureSeasonRun, FirestoreGameStore } from "./firestoreStore.ts";
@@ -34,7 +37,7 @@ export async function runNextGames(db: Firestore, seasonId: string, count: numbe
   const deps: RunDeps = {
     now: Date.now,
     newRunId: randomUUID,
-    loadInput: (s) => {
+    loadInput: async (s) => {
       const team = (id: string) => {
         const t = league.get(id);
         if (!t) throw new Error(`구단이 없습니다: ${id}`);
@@ -43,7 +46,21 @@ export async function runNextGames(db: Firestore, seasonId: string, count: numbe
       const played = (id: string) =>
         games.filter((g) => g.sequenceNo < s.sequenceNo && (g.homeTeamId === id || g.awayTeamId === id)).length;
       const home = team(s.homeTeamId), away = team(s.awayTeamId);
-      return { home, away, homeStarter: rotationStarter(home, played(home.id)), awayStarter: rotationStarter(away, played(away.id)) };
+      const today = dayNumber(s.date);
+      const recent = games.filter((g) =>
+        g.sequenceNo < s.sequenceNo && dayNumber(g.date) >= today - BULLPEN_REST.windowDays &&
+        [g.homeTeamId, g.awayTeamId].some((id) => id === home.id || id === away.id));
+      const outings = new Map<string, Outing[]>();
+      for (const g of recent) {
+        const result = await store.getResult(g.id);
+        if (!result) throw new Error(`앞 경기의 결과가 없습니다: ${g.id}`);
+        for (const p of result.pitching) outings.set(p.pitcherId, [...(outings.get(p.pitcherId) ?? []), { day: dayNumber(g.date), pitches: p.pitches }]);
+      }
+      const of = (id: string) => outings.get(id) ?? [];
+      return {
+        home, away, homeStarter: rotationStarter(home, played(home.id)), awayStarter: rotationStarter(away, played(away.id)),
+        bullpen: { home: availableBullpen(home, today, of), away: availableBullpen(away, today, of) },
+      };
     },
   };
   return runGamesInOrder(store, deps, ids);

@@ -34,12 +34,28 @@ test("저장된 리그·일정으로 10경기를 확정하고, 이어서 실행�
   assert.equal(await store.getNextSequence(), 11);
   assert.equal((await db.collection("gameResults").get()).size, 10);
 
+  // 구원 휴식: 앞 경기의 등판 기록이 저장되고, 3일 연속 던진 투수는 넷째 날 나오지 않는다
+  await runNextGames(db, season.id, 10);
+  const byDay = new Map<string, Set<string>>();
+  for (const g of games.slice(0, 20)) {
+    const used = byDay.get(g.date) ?? new Set<string>();
+    for (const p of (await store.getResult(g.id))!.pitching) used.add(p.pitcherId);
+    byDay.set(g.date, used);
+  }
+  const days = [...byDay.values()];
+  assert.equal(days.length, 4);
+  const relievers = league.flatMap((t) => [...t.relievers, t.closer].map((p) => p.id));
+  assert.deepEqual(relievers.filter((id) => days.every((used) => used.has(id))), []);
+  const snap = (await store.getRun(games[19].id))!.inputSnapshot as { bullpen: { home: string[]; away: string[] } };
+  assert.ok(snap.bullpen.home.length > 0 && snap.bullpen.away.length > 0);
+
   // Firestore를 거친 선수단으로 돌린 결과가 메모리의 원본 선수단과 같아야 한다 (두 번째 경기일 = 2선발)
   const g = games[5];
   const team = (id: string) => league.find((t) => t.id === id)!;
   const home = team(g.homeTeamId), away = team(g.awayTeamId);
   const run = (await store.getRun(g.id))!;
   const direct = runGame({
+    bullpen: (run.inputSnapshot as { bullpen: { home: string[]; away: string[] } }).bullpen,
     gameId: g.id, seed: run.seed, date: g.date, stadiumId: g.stadiumId, home, away,
     homeStarter: rotationStarter(home, 1), awayStarter: rotationStarter(away, 1),
   });
