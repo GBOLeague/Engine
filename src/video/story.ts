@@ -1,5 +1,5 @@
 // 60초 검증 샘플(roadmap.md 6단계)에 넣을 내용을 경기 기록에서 고른다.
-// 저장된 값만 쓴다. 타구 궤적처럼 기록에 없는 것은 만들지 않는다(video-pipeline.md §3).
+// 글자로 표시하는 값은 저장된 것만 쓴다(video-pipeline.md §3).
 
 import { movesText, PITCH_NAME, resultText } from "../engine/format.ts";
 import { deriveBoxScore } from "../engine/stats.ts";
