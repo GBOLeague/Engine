@@ -89,7 +89,8 @@ export function catchPose(mitt: V): Pose {
 
 /** 제자리 기준 달리기. 위치 이동은 장면이 정한다 */
 export function jogPose(frame: number): Pose {
-  const step = Math.sin(frame / 3.2) * 0.35;
+  // 한 걸음 주기를 정확히 20프레임으로 해, 같은 자세의 몸 곡면을 다시 쓴다
+  const step = Math.sin(((frame % 20) * Math.PI) / 10) * 0.35;
   return {
     ...STAND, chest: [0, 1.43, -0.08], head: [0, 1.74, -0.12],
     handL: [-0.32, 1.15, -step], handR: [0.32, 1.15, step],
