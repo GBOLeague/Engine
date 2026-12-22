@@ -45,9 +45,71 @@ function Crowd({ scale }: { scale: number }) {
   );
 }
 
+const BACK_ROWS = 9;
+const BACK_SEATS = 130;
+
+/** 홈플레이트 뒤 관중석. 타자를 앞에서 잡는 컷의 배경이 된다 */
+function Backstop() {
+  const bodies = useRef<InstancedMesh>(null), heads = useRef<InstancedMesh>(null);
+  useLayoutEffect(() => {
+    const dummy = new Object3D();
+    const color = new Color();
+    const skins = ["#e0b08c", "#c68a63", "#a86f4f"];
+    for (let row = 0; row < BACK_ROWS; row++) {
+      for (let i = 0; i < BACK_SEATS; i++) {
+        const n = row * BACK_SEATS + i;
+        const x = (i - BACK_SEATS / 2) * 0.68 + random(`back-x-${n}`) * 0.18;
+        const y = 2.9 + row * 0.82 + random(`back-y-${n}`) * 0.1;
+        const z = 14.6 + row * 1.15;
+        dummy.position.set(x, y, z);
+        dummy.updateMatrix();
+        bodies.current!.setMatrixAt(n, dummy.matrix);
+        bodies.current!.setColorAt(n, color.set(CROWD_COLORS[Math.floor(random(`back-shirt-${n}`) * CROWD_COLORS.length)]).multiplyScalar(0.7));
+        dummy.position.set(x, y + 0.48, z);
+        dummy.updateMatrix();
+        heads.current!.setMatrixAt(n, dummy.matrix);
+        heads.current!.setColorAt(n, color.set(skins[Math.floor(random(`back-skin-${n}`) * skins.length)]).multiplyScalar(0.8));
+      }
+    }
+    for (const mesh of [bodies.current!, heads.current!]) {
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    }
+  }, []);
+  return (
+    <group>
+      {/* 낮은 담장과 광고판(글자 없는 색 판) */}
+      <mesh position={[0, 1.1, 13.6]}>
+        <boxGeometry args={[92, 2.4, 0.4]} />
+        <meshLambertMaterial color="#123524" />
+      </mesh>
+      {Array.from({ length: 23 }, (_, i) => (
+        <mesh key={i} position={[(i - 11) * 3.7, 1.25, 13.37]}>
+          <boxGeometry args={[3.3, 0.95, 0.04]} />
+          <meshLambertMaterial color={["#1e3a8a", "#e5e7eb", "#b91c1c", "#0f766e"][i % 4]} />
+        </mesh>
+      ))}
+      {Array.from({ length: BACK_ROWS }, (_, row) => (
+        <mesh key={row} position={[0, 2 + row * 0.82, 15 + row * 1.15]}>
+          <boxGeometry args={[92, 0.9, 1.15]} />
+          <meshLambertMaterial color={row % 2 ? "#27313f" : "#323e50"} />
+        </mesh>
+      ))}
+      <instancedMesh ref={bodies} args={[undefined, undefined, BACK_ROWS * BACK_SEATS]} frustumCulled={false}>
+        <capsuleGeometry args={[0.22, 0.32, 3, 10]} />
+        <meshLambertMaterial />
+      </instancedMesh>
+      <instancedMesh ref={heads} args={[undefined, undefined, BACK_ROWS * BACK_SEATS]} frustumCulled={false}>
+        <sphereGeometry args={[0.14, 10, 8]} />
+        <meshLambertMaterial />
+      </instancedMesh>
+    </group>
+  );
+}
+
 function Flat({ position, rotation = 0, size, color }: { position: [number, number, number]; rotation?: number; size: [number, number]; color: string }) {
   return (
-    <mesh position={position} rotation={[-Math.PI / 2, 0, rotation]}>
+    <mesh position={position} rotation={[-Math.PI / 2, 0, rotation]} receiveShadow>
       <planeGeometry args={size} />
       <meshLambertMaterial color={color} />
     </mesh>
@@ -56,7 +118,7 @@ function Flat({ position, rotation = 0, size, color }: { position: [number, numb
 
 function Disc({ position, radius, color }: { position: [number, number, number]; radius: number; color: string }) {
   return (
-    <mesh position={position} rotation={[-Math.PI / 2, 0, 0]}>
+    <mesh position={position} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
       <circleGeometry args={[radius, 48]} />
       <meshLambertMaterial color={color} />
     </mesh>
@@ -128,6 +190,7 @@ export const Stadium = memo(function Stadium({ scale }: { scale: number }) {
         );
       })}
       <Crowd scale={scale} />
+      <Backstop />
       <mesh position={[0, 24, -fenceRadius(0, scale) - 26]}>
         <boxGeometry args={[34, 13, 1]} />
         <meshLambertMaterial color="#0f172a" side={DoubleSide} />

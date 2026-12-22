@@ -5,10 +5,12 @@ import { useThree } from "@react-three/fiber";
 import { ThreeCanvas } from "@remotion/three";
 import { AbsoluteFill, interpolate, useCurrentFrame } from "remotion";
 import type { PerspectiveCamera } from "three";
-import { CAMERAS } from "./cameras.ts";
+import { Batter } from "./Batter.tsx";
+import { CAMERAS, INTRO } from "./cameras.ts";
 import type { Clip } from "./clip.ts";
-import { Figure, Limb, poseAt } from "./Figure.tsx";
+import { Figure, poseAt } from "./Figure.tsx";
 import type { Uniform } from "./Figure.tsx";
+import { Lights, Shadowed } from "./look.tsx";
 import { jogPose, READY, STAND } from "./motions.ts";
 import { Overlay } from "./Overlay.tsx";
 import { ARRIVE, buildScene, CATCHER_Z, LANDING } from "./scenes.ts";
@@ -43,6 +45,11 @@ function Actors({ clip, scene }: { clip: Clip; scene: SceneSpec }) {
   const mirror = clip.pitcher.hand === "R" ? 1 : -1;
   const batSide = clip.batter.hand === "R" ? 1 : -1;
   const batter = poseAt(frame, scene.batter);
+  // 삼진을 당하면 투수를 보던 고개를 거둔다
+  const watch = clip.kind === "STRIKEOUT" ? interpolate(frame, [ARRIVE + 45, ARRIVE + 70], [1, 0], clamp) : 1;
+  // 표정: 스윙하는 순간에는 힘을 주고, 삼진 뒤에는 낙담한다
+  const mood = clip.kind === "STRIKEOUT" && frame > ARRIVE + 40 ? "down"
+    : clip.swung && frame >= ARRIVE - 8 && frame < ARRIVE + 30 ? "effort" : "focus";
   const running = scene.runFrom !== undefined && frame >= scene.runFrom;
   // 타자주자: 1루 쪽으로 뛴다
   const run = scene.runFrom === undefined ? 0 : interpolate(frame, [scene.runFrom, scene.frames], [0, clip.kind === "WALK" ? 0.55 : 0.95], clamp);
@@ -66,16 +73,15 @@ function Actors({ clip, scene }: { clip: Clip; scene: SceneSpec }) {
 
       {running ? (
         <group position={[-batSide * 0.8 + (first + batSide * 0.8) * run, 0, -first * run]} rotation={[0, -Math.PI / 4, 0]}>
-          <Figure pose={jogPose(frame)} uniform={offense} gear="helmet" />
+          <Batter pose={jogPose(frame)} uniform={offense} cell={0.022} mood={homeRun ? "joy" : "focus"} />
         </group>
       ) : (
-        <group scale={[batSide, 1, 1]}>
+        <Shadowed><group scale={[batSide, 1, 1]}>
           {/* 타석: 홈플레이트를 보도록 90도 돌린다 */}
           <group position={[-0.85, 0, -0.1]} rotation={[0, -Math.PI / 2, 0]}>
-            <Figure pose={batter} uniform={offense} gear="helmet" />
-            <Limb from={batter.knob} to={batter.tip} radius={0.038} color="#d6a463" />
+            <Batter pose={batter} uniform={offense} bat={batter} watch={watch} mood={mood} cell={homeRun && frame < INTRO ? 0.011 : undefined} blob={false} />
           </group>
-        </group>
+        </group></Shadowed>
       )}
 
       {FIELDERS.map(([deg, r], i) => {
@@ -118,11 +124,10 @@ export function ClipScene({ clip }: { clip: Clip }) {
   const scene = buildScene(clip);
   return (
     <AbsoluteFill style={{ backgroundColor: "#7dbbe8", color: "#ffffff", fontFamily: "'Malgun Gothic', sans-serif" }}>
-      <ThreeCanvas width={1280} height={720} gl={{ preserveDrawingBuffer: true, antialias: true }}>
+      <ThreeCanvas width={1280} height={720} shadows="percentage" gl={{ preserveDrawingBuffer: true, antialias: true }}>
         <color attach="background" args={["#7dbbe8"]} />
         <fog attach="fog" args={["#a9d3ef", 160, 520]} />
-        <hemisphereLight args={["#ffffff", "#4b6b3c", 2]} />
-        <directionalLight position={[40, 60, 30]} intensity={1.6} />
+        <Lights batSide={clip.batter.hand === "R" ? 1 : -1} />
         <Camera clip={clip} scene={scene} />
         <Stadium scale={scene.fenceScale} />
         <Actors clip={clip} scene={scene} />

@@ -58,11 +58,24 @@ function walk(input: ShotInput): Shot {
   };
 }
 
-/** 홈런: 투구 → 타구 추적 → 담장 너머 */
+/** 근접 컷이 끝나는 프레임. 투수의 동작이 커지기 전에 넘어간다 */
+export const INTRO = 38;
+
+/** 홈런: 타자 근접 → 투구 → 타구 추적 → 담장 너머 */
 function homeRun(input: ShotInput): Shot {
   const { frame, batSide } = input;
   const ball = input.ball(frame);
   const landing = input.ball(LANDING);
+  // 시작은 타자 얼굴 가까이에서 천천히 다가간다
+  if (frame < INTRO) {
+    const t = ease(frame, 0, INTRO);
+    return {
+      // 포수가 화면에 걸치지 않게 옆으로 비켜 선다
+      position: new Vector3(batSide * 1.15, 1.66, -2.55).lerp(new Vector3(batSide * 0.8, 1.6, -2), t),
+      target: new Vector3(-batSide * 0.85, 1.42, -0.1),
+      fov: 24,
+    };
+  }
   if (frame < ARRIVE + 8) return pitch(input);
   if (frame < LANDING - 20) {
     const t = ease(frame, ARRIVE + 8, ARRIVE + 40);
