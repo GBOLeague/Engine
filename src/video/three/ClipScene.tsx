@@ -10,6 +10,9 @@ import { CAMERAS, INTRO } from "./cameras.ts";
 import type { Clip } from "./clip.ts";
 import { Figure, poseAt } from "./Figure.tsx";
 import type { Uniform } from "./Figure.tsx";
+import { GlbBatter, PLATE_Z } from "./GlbBatter.tsx";
+import type { GlbModel } from "./glbModel.ts";
+import type { Ground } from "./ground.ts";
 import { Lights, Shadowed } from "./look.tsx";
 import { jogPose, READY, STAND } from "./motions.ts";
 import { Overlay } from "./Overlay.tsx";
@@ -38,7 +41,7 @@ function Camera({ clip, scene }: { clip: Clip; scene: SceneSpec }) {
   return null;
 }
 
-function Actors({ clip, scene }: { clip: Clip; scene: SceneSpec }) {
+function Actors({ clip, scene, glb }: { clip: Clip; scene: SceneSpec; glb?: GlbModel }) {
   const frame = useCurrentFrame();
   const offense = UNIFORM[clip.battingSide];
   const defense = UNIFORM[clip.battingSide === "away" ? "home" : "away"];
@@ -59,6 +62,7 @@ function Actors({ clip, scene }: { clip: Clip; scene: SceneSpec }) {
   const direction = clip.ball?.directionDeg ?? 0;
   const chaser = !homeRun ? -1 : direction < -15 ? 4 : direction > 15 ? 6 : 5;
   const chase = interpolate(frame, [ARRIVE + 20, LANDING - 30], [0, 1], clamp);
+  const contact = scene.ball(ARRIVE);
   const flying = homeRun && frame > ARRIVE;
 
   return (
@@ -79,7 +83,12 @@ function Actors({ clip, scene }: { clip: Clip; scene: SceneSpec }) {
         <Shadowed><group scale={[batSide, 1, 1]}>
           {/* 타석: 홈플레이트를 보도록 90도 돌린다 */}
           <group position={[-0.85, 0, -0.1]} rotation={[0, -Math.PI / 2, 0]}>
-            <Batter pose={batter} uniform={offense} bat={batter} watch={watch} mood={mood} cell={homeRun && frame < INTRO ? 0.011 : undefined} blob={false} />
+            {glb && homeRun ? (
+              // 스윙 동작만 있어 홈런에만 쓴다. 기록된 투구 위치를 이 그룹 좌표로 바꿔 넘긴다
+              <GlbBatter model={glb} frame={frame} arrive={ARRIVE} ball={[contact.z + 0.1, contact.y, PLATE_Z - batSide * contact.x]} uniform={offense} />
+            ) : (
+              <Batter pose={batter} uniform={offense} bat={batter} watch={watch} mood={mood} cell={homeRun && frame < INTRO ? 0.011 : undefined} blob={false} />
+            )}
           </group>
         </group></Shadowed>
       )}
@@ -120,7 +129,8 @@ function Actors({ clip, scene }: { clip: Clip; scene: SceneSpec }) {
   );
 }
 
-export function ClipScene({ clip }: { clip: Clip }) {
+/** glb를 주면 홈런 스윙에 외부 모델을 쓴다(시험). 없으면 지금 타자다. ground를 주면 바닥에 결을 입힌다 */
+export function ClipScene({ clip, glb, ground }: { clip: Clip; glb?: GlbModel; ground?: Ground }) {
   const scene = buildScene(clip);
   return (
     <AbsoluteFill style={{ backgroundColor: "#7dbbe8", color: "#ffffff", fontFamily: "'Malgun Gothic', sans-serif" }}>
@@ -129,8 +139,8 @@ export function ClipScene({ clip }: { clip: Clip }) {
         <fog attach="fog" args={["#a9d3ef", 160, 520]} />
         <Lights batSide={clip.batter.hand === "R" ? 1 : -1} />
         <Camera clip={clip} scene={scene} />
-        <Stadium scale={scene.fenceScale} />
-        <Actors clip={clip} scene={scene} />
+        <Stadium scale={scene.fenceScale} ground={ground} />
+        <Actors clip={clip} scene={scene} glb={glb} />
       </ThreeCanvas>
       <Overlay clip={clip} />
     </AbsoluteFill>

@@ -1,0 +1,97 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  AnimationClip, Bone, BufferGeometry, Group, MeshStandardMaterial, Quaternion, QuaternionKeyframeTrack, Skeleton, SkinnedMesh, Vector3,
+} from "three";
+import { aimWeight, checkModel, CONTACT_FRAME, swingTime, SwingRig } from "./glbModel.ts";
+
+const ARRIVE = 78;
+
+/** 타격 순간과 비슷하게 두 손을 앞(-z)으로 뻗은 간이 골격. 관절 위치는 모델 좌표다 */
+const JOINTS: Array<[name: string, parent: string | null, at: [number, number, number]]> = [
+  ["Spine", null, [0, 0.9, 0]],
+  ["Head", "Spine", [0, 1.45, -0.1]],
+  ["LeftArm", "Spine", [-0.12, 1.25, -0.2]], ["LeftForeArm", "LeftArm", [-0.28, 1.08, -0.32]], ["LeftHand", "LeftForeArm", [-0.2, 0.96, -0.5]],
+  ["LeftHandIndex1", "LeftHand", [-0.2, 0.95, -0.59]], ["LeftHandPinky1", "LeftHand", [-0.2, 0.97, -0.52]],
+  ["LeftHandMiddle1", "LeftHand", [-0.2, 0.96, -0.56]], ["LeftHandMiddle3", "LeftHand", [-0.2, 0.94, -0.56]],
+  ["RightArm", "Spine", [0.05, 1.25, -0.25]], ["RightForeArm", "RightArm", [0.02, 1.02, -0.38]], ["RightHand", "RightForeArm", [-0.16, 0.93, -0.58]],
+];
+
+function fakeScene(materials: string[]) {
+  const scene = new Group();
+  const bones = new Map<string, Bone>();
+  for (const [name, parent, at] of JOINTS) {
+    const bone = new Bone();
+    bone.name = `mixamorig${name}`;
+    const from = JOINTS.find(([n]) => n === parent)?.[2] ?? [0, 0, 0];
+    bone.position.set(at[0] - from[0], at[1] - from[1], at[2] - from[2]);
+    (parent ? bones.get(parent)! : scene).add(bone);
+    bones.set(name, bone);
+  }
+  scene.updateMatrixWorld(true);
+  const skeleton = new Skeleton([...bones.values()]);
+  for (const name of materials) {
+    const mesh = new SkinnedMesh(new BufferGeometry(), new MeshStandardMaterial({ name }));
+    scene.add(mesh);
+    mesh.bind(skeleton);
+  }
+  return scene;
+}
+const ALL = ["skin", "eyes", "hair", "shirt", "pants", "shoes", "cap"];
+
+test("GLB 스윙: 공이 도착하는 프레임에 타격 자세가 되고, 동작 범위를 벗어나지 않는다", () => {
+  const duration = 118 / 30;
+  assert.ok(Math.abs(swingTime(ARRIVE, ARRIVE, duration) - CONTACT_FRAME / 30) < 1e-9);
+  assert.equal(swingTime(0, ARRIVE, duration), 1 / 30);
+  assert.ok(swingTime(10_000, ARRIVE, duration) < duration);
+  for (let f = 1; f < 300; f++) assert.ok(swingTime(f, ARRIVE, duration) >= swingTime(f - 1, ARRIVE, duration));
+});
+
+test("GLB 검사: 필요한 동작·재질이 없으면 이름을 알려 준다", () => {
+  const swing = new AnimationClip("swing", 1, []);
+  assert.equal(checkModel("a.glb", fakeScene(ALL), [swing]).swing, swing);
+  assert.throws(() => checkModel("a.glb", fakeScene(ALL), []), /동작 swing/);
+  assert.throws(() => checkModel("a.glb", fakeScene(ALL.filter((m) => m !== "cap")), [swing]), /재질 cap/);
+  assert.throws(() => checkModel("a.glb", new Group(), [swing]), /뼈 Head/);
+});
+
+test("GLB 팔 보정: 배트가 투구 위치에 맞고, 되풀이해도 같으며, 타격 앞뒤에서는 원래 동작이다", () => {
+  // 팔이 움직이지 않는 동작: mixer가 값을 다시 쓰지 않아도 보정이 쌓이지 않아야 한다
+  const still = new QuaternionKeyframeTrack("mixamorigLeftArm.quaternion", [0, 4], [0, 0, 0, 1, 0, 0, 0, 1]);
+  const rig = new SwingRig(checkModel("a.glb", fakeScene(ALL), [new AnimationClip("swing", 4, [still])]));
+  const middle = -0.8;
+  for (const mirrored of [false, true]) {
+    // 좌타는 바깥 그룹에서 좌우를 뒤집는다. 모델 좌표의 결과는 같아야 한다
+    const outer = new Group();
+    outer.scale.x = mirrored ? -1 : 1;
+    outer.add(rig.root);
+    for (const y of [0.45, 0.75, 1.05]) for (const x of [-0.25, 0, 0.25]) {
+      const ball = new Vector3(-0.1, y, middle - x);
+      const aim = rig.aimAt(ball, new Vector3(-0.1, y, middle));
+      for (let i = 0; i < 3; i++) {
+        const miss = rig.sweetSpot(aim).add(aim.stand).distanceTo(ball);
+        assert.ok(miss < 0.01, `높이 ${y}, 좌우 ${x}, 오차 ${miss}`);
+      }
+      const before = rig.pose(ARRIVE - 20, ARRIVE), aimed = rig.pose(ARRIVE - 20, ARRIVE, aim);
+      assert.ok(before.tip.distanceTo(aimed.tip) < 1e-9);
+      assert.ok(rig.root.getObjectByName("mixamorigLeftArm")!.quaternion.angleTo(new Quaternion()) < 1e-6);
+    }
+  }
+});
+
+test("GLB 팔 보정의 세기는 타격 순간에만 1이고 앞뒤로 사라진다", () => {
+  assert.equal(aimWeight(CONTACT_FRAME), 1);
+  assert.equal(aimWeight(1), 0);
+  assert.equal(aimWeight(118), 0);
+  for (let f = 1; f < 118; f++) assert.ok(Math.abs(aimWeight(f + 1) - aimWeight(f)) < 0.3);
+});
+
+test("GLB 정리 뒤에도 같은 자세를 만든다 (React가 정리한 rig를 다시 쓰는 경우)", () => {
+  const turn = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), 1);
+  const swing = new QuaternionKeyframeTrack("mixamorigLeftArm.quaternion", [0, 4], [0, 0, 0, 1, ...turn.toArray()]);
+  const rig = new SwingRig(checkModel("a.glb", fakeScene(ALL), [new AnimationClip("swing", 4, [swing])]));
+  const before = rig.pose(ARRIVE, ARRIVE).tip;
+  assert.ok(before.distanceTo(rig.pose(0, ARRIVE).tip) > 0.05); // 동작이 실제로 움직인다
+  rig.dispose();
+  assert.ok(before.distanceTo(rig.pose(ARRIVE, ARRIVE).tip) < 1e-9);
+});

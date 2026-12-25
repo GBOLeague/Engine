@@ -8,3 +8,6 @@ next-env.d.ts
 .vercel
 .firebase/
 *-debug.log
+# 외부 3D 에셋 원본은 저장소에 두지 않는다 (docs/video-pipeline.md §8.3)
+*.glb
+*.fbx

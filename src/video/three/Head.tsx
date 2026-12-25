@@ -316,7 +316,7 @@ function Ear({ side }: { side: 1 | -1 }) {
 }
 
 /** 귀 보호대는 투수 쪽 귀(-x)에 하나 */
-function Helmet({ color }: { color: string }) {
+export function Helmet({ color }: { color: string }) {
   const shell = <Coated color={color} side={2} />;
   return (
     <group position={[0, 0.047, 0.006]} scale={[0.95, 0.86, 0.98]}>
