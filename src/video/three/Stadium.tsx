@@ -1,9 +1,12 @@
 // 구장. 크기와 모양은 기록에 없으므로 일반적인 야구장으로 그린다.
 // 좌표: 홈플레이트가 원점, 중견수 방향이 -z, 포수 시점 오른쪽이 +x (단위 미터).
 
-import { memo, useLayoutEffect, useRef } from "react";
+import { createContext, memo, useContext, useLayoutEffect, useMemo, useRef } from "react";
 import { random } from "remotion";
-import { Color, DoubleSide, InstancedMesh, Object3D } from "three";
+import { CircleGeometry, Color, CylinderGeometry, DoubleSide, InstancedMesh, Object3D, PlaneGeometry } from "three";
+import type { BufferGeometry } from "three";
+import { MEAN, TILE_M, tileUv } from "./ground.ts";
+import type { Ground, Surface } from "./ground.ts";
 
 export const BASE_M = 27.43;
 export const MOUND_M = 18.44;
@@ -107,41 +110,67 @@ function Backstop() {
   );
 }
 
-function Flat({ position, rotation = 0, size, color }: { position: [number, number, number]; rotation?: number; size: [number, number]; color: string }) {
+const GroundContext = createContext<Ground | undefined>(undefined);
+
+/** 바닥 재질. 텍스처가 없거나 선처럼 결이 필요 없는 면은 단색이다 */
+function GroundMaterial({ color, surface }: { color: string; surface?: Surface }) {
+  const map = useContext(GroundContext)?.[surface ?? "grass"];
+  if (!surface || !map) return <meshLambertMaterial key="plain" color={color} />;
+  return <meshLambertMaterial key="textured" color={new Color(color).multiplyScalar(1 / MEAN)} map={map} />;
+}
+
+function useTiled<T extends BufferGeometry>(make: () => T, width: number, height: number, surface?: Surface): T {
+  // 크기는 구장마다 고정이라 값이 같으면 다시 만들지 않는다
+  const geometry = useMemo(() => {
+    const made = make();
+    if (surface) tileUv(made, width, height, TILE_M[surface]);
+    return made;
+  }, [width, height, surface]);
+  useLayoutEffect(() => () => geometry.dispose(), [geometry]);
+  return geometry;
+}
+
+function Flat({ position, rotation = 0, size, color, surface }: { position: [number, number, number]; rotation?: number; size: [number, number]; color: string; surface?: Surface }) {
+  const geometry = useTiled(() => new PlaneGeometry(...size), size[0], size[1], surface);
   return (
-    <mesh position={position} rotation={[-Math.PI / 2, 0, rotation]} receiveShadow>
-      <planeGeometry args={size} />
-      <meshLambertMaterial color={color} />
+    <mesh geometry={geometry} position={position} rotation={[-Math.PI / 2, 0, rotation]} receiveShadow>
+      <GroundMaterial color={color} surface={surface} />
     </mesh>
   );
 }
 
-function Disc({ position, radius, color }: { position: [number, number, number]; radius: number; color: string }) {
+function Disc({ position, radius, color, surface }: { position: [number, number, number]; radius: number; color: string; surface?: Surface }) {
+  const geometry = useTiled(() => new CircleGeometry(radius, 48), radius * 2, radius * 2, surface);
   return (
-    <mesh position={position} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
-      <circleGeometry args={[radius, 48]} />
-      <meshLambertMaterial color={color} />
+    <mesh geometry={geometry} position={position} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+      <GroundMaterial color={color} surface={surface} />
     </mesh>
   );
 }
 
-/** 구장은 프레임마다 바뀌지 않으므로 다시 계산하지 않는다 */
-export const Stadium = memo(function Stadium({ scale }: { scale: number }) {
+function Mound() {
+  const geometry = useTiled(() => new CylinderGeometry(1, 2.7, 0.22, 32), 4, 4, "dirt");
+  return (
+    <mesh geometry={geometry} position={[0, 0.08, -MOUND_M]}>
+      <GroundMaterial color="#c68a4c" surface="dirt" />
+    </mesh>
+  );
+}
+
+/** 구장은 프레임마다 바뀌지 않으므로 다시 계산하지 않는다. ground가 없으면 바닥은 단색이다 */
+export const Stadium = memo(function Stadium({ scale, ground }: { scale: number; ground?: Ground }) {
   const half = BASE_M / Math.SQRT2;
   const pole = fenceRadius(45, scale);
   return (
-    <group>
+    <GroundContext.Provider value={ground}><group>
       {/* 겹치는 바닥은 높이를 조금씩 달리해 깜빡임을 막는다 */}
-      <Flat position={[0, -0.12, -40]} size={[420, 420]} color="#2f7d32" />
-      {Array.from({ length: 14 }, (_, i) => <Flat key={i} position={[0, -0.08, -12 - i * 11]} size={[240, 5.5]} color="#36893a" />)}
-      <Disc position={[0, -0.04, -MOUND_M]} radius={29} color="#b5793f" />
-      <Flat position={[0, -0.01, -half]} rotation={Math.PI / 4} size={[BASE_M - 3, BASE_M - 3]} color="#36893a" />
-      <Disc position={[0, 0, 0]} radius={4} color="#b5793f" />
+      <Flat position={[0, -0.12, -40]} size={[420, 420]} color="#2f7d32" surface="grass" />
+      {Array.from({ length: 14 }, (_, i) => <Flat key={i} position={[0, -0.08, -12 - i * 11]} size={[240, 5.5]} color="#36893a" surface="grass" />)}
+      <Disc position={[0, -0.04, -MOUND_M]} radius={29} color="#b5793f" surface="dirt" />
+      <Flat position={[0, -0.01, -half]} rotation={Math.PI / 4} size={[BASE_M - 3, BASE_M - 3]} color="#36893a" surface="grass" />
+      <Disc position={[0, 0, 0]} radius={4} color="#b5793f" surface="dirt" />
       {/* 마운드와 투수판 */}
-      <mesh position={[0, 0.08, -MOUND_M]}>
-        <cylinderGeometry args={[1, 2.7, 0.22, 32]} />
-        <meshLambertMaterial color="#c68a4c" />
-      </mesh>
+      <Mound />
       <mesh position={[0, 0.2, -MOUND_M - 0.1]}>
         <boxGeometry args={[0.61, 0.04, 0.15]} />
         <meshLambertMaterial color="#ffffff" />
@@ -195,6 +224,6 @@ export const Stadium = memo(function Stadium({ scale }: { scale: number }) {
         <boxGeometry args={[34, 13, 1]} />
         <meshLambertMaterial color="#0f172a" side={DoubleSide} />
       </mesh>
-    </group>
+    </group></GroundContext.Provider>
   );
 });

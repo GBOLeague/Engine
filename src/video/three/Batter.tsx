@@ -267,7 +267,7 @@ const BAT_PROFILE = [
   [0, 0], [0.028, 0.002], [0.029, 0.018], [0.015, 0.034], [0.0145, 0.3], [0.019, 0.45], [0.028, 0.6], [0.034, 0.72], [0.034, 0.97], [0.025, 1], [0, 1],
 ];
 
-function Bat({ knob, tip }: { knob: Vector3; tip: Vector3 }) {
+export function Bat({ knob, tip }: { knob: Vector3; tip: Vector3 }) {
   const geometry = useMemo(() => new LatheGeometry(BAT_PROFILE.map(([r, y]) => new Vector2(r, y)), 20), []);
   useEffect(() => () => geometry.dispose(), [geometry]);
   const dir = tip.clone().sub(knob);

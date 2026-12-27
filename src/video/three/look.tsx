@@ -4,7 +4,7 @@ import { useThree } from "@react-three/fiber";
 import { useLayoutEffect, useMemo, useRef } from "react";
 import type { ReactNode } from "react";
 import {
-  BackSide, Color, DoubleSide, Group, Mesh, MeshBasicMaterial, Object3D, PlaneGeometry, PMREMGenerator, Scene, SphereGeometry,
+  BackSide, Color, DoubleSide, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PlaneGeometry, PMREMGenerator, Scene, SphereGeometry,
 } from "three";
 import type { WebGLProgramParametersWithUniforms } from "three";
 
@@ -89,7 +89,7 @@ export function Shadowed({ children }: { children: ReactNode }) {
   return <group ref={ref}>{children}</group>;
 }
 
-const SHEEN = { sheen: 0.3, sheenRoughness: 0.6, sheenColor: "#ff9988" } as const;
+export const SHEEN = { sheen: 0.3, sheenRoughness: 0.6, sheenColor: "#ff9988" } as const;
 
 /** 코·광대처럼 `gloss` 값이 있는 꼭짓점은 덜 거칠게 */
 function glossy(shader: WebGLProgramParametersWithUniforms) {
@@ -141,6 +141,14 @@ float grainNoise(vec3 p) {
 
 export function Cloth({ roughness }: { roughness: number }) {
   return <meshStandardMaterial vertexColors roughness={roughness} onBeforeCompile={grain} customProgramCacheKey={() => "cloth"} />;
+}
+
+/** 외부 모델의 옷에 쓰는 같은 직물 재질 */
+export function clothMaterial(color: string) {
+  const material = new MeshStandardMaterial({ color, roughness: 0.85, side: DoubleSide });
+  material.onBeforeCompile = grain;
+  material.customProgramCacheKey = () => "cloth";
+  return material;
 }
 
 /** 헬멧·눈처럼 겉이 코팅된 면 */

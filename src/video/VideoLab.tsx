@@ -4,16 +4,22 @@
 // 영상 상태 기록(data-model.md §4.2)은 7단계에서 붙인다. 경기 데이터는 읽기만 한다.
 
 import { Player } from "@remotion/player";
+import type { PlayerRef } from "@remotion/player";
 import { canRenderMediaOnWeb, renderMediaOnWeb } from "@remotion/web-renderer";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ComponentType } from "react";
 import { loadGame, loadRecentGames } from "../lib/firebase/publicData.ts";
 import { errorText, useAsync } from "../lib/useAsync.ts";
+import { deleteBatterFile, loadBatterFile, saveBatterFile } from "./modelStore.ts";
 import { DURATION_IN_FRAMES, FPS, HEIGHT, SampleVideo, WIDTH } from "./SampleVideo.tsx";
 import { buildSampleStory } from "./story.ts";
 import { buildClips, CLIP_NAME } from "./three/clip.ts";
-import type { ClipKind } from "./three/clip.ts";
+import type { Clip, ClipKind } from "./three/clip.ts";
 import { ClipScene } from "./three/ClipScene.tsx";
+import { loadGlbModel } from "./three/glbModel.ts";
+import type { GlbModel } from "./three/glbModel.ts";
+import { loadGround } from "./three/ground.ts";
+import type { Ground } from "./three/ground.ts";
 import { DURATION } from "./three/scenes.ts";
 import { deleteVideo, loadVideos, saveVideo } from "./videoStore.ts";
 import type { StoredVideo } from "./videoStore.ts";
@@ -31,7 +37,14 @@ export default function VideoLab() {
   const [stored, setStored] = useState<StoredVideo[]>([]);
   const [usage, setUsage] = useState("");
   const [kind, setKind] = useState<"sample" | ClipKind>("sample");
+  const [glb, setGlb] = useState<GlbModel | null>(null);
+  /** 채택한 GLB 타자가 기본이다. 파일이 없으면 도형 타자를 쓴다 */
+  const [useGlb, setUseGlb] = useState(true);
+  /** 바닥의 잔디·흙 결. 읽기 전이나 실패하면 단색 바닥이다 */
+  const [ground, setGround] = useState<Ground>();
   const abort = useRef<AbortController | null>(null);
+  const mainPlayer = useRef<PlayerRef>(null);
+  const otherPlayer = useRef<PlayerRef>(null);
 
   const selected = gameId || games.data?.[0]?.id || "";
   const load = useCallback(() => (selected ? loadGame(selected) : Promise.resolve(null)), [selected]);
@@ -56,13 +69,89 @@ export default function VideoLab() {
   }, [game.data, selected]);
   const clip = clips.find((c) => c.kind === kind);
 
+  // 모델은 직렬화할 수 없어 props로 넘기지 않고 컴포넌트에 묶는다
+  const ShapeScene = useMemo(() => function ShapeClipScene({ clip }: { clip: Clip }) { return <ClipScene clip={clip} ground={ground} />; }, [ground]);
+  const GlbScene = useMemo(() => {
+    if (!glb) return null;
+    return function GlbClipScene({ clip }: { clip: Clip }) { return <ClipScene clip={clip} glb={glb} ground={ground} />; };
+  }, [glb, ground]);
+  /** 외부 모델은 홈런 스윙에만 쓴다 */
+  const comparing = kind === "HOME_RUN" && !!GlbScene;
+  const renderGlb = comparing && useGlb;
+
   // 무엇을 렌더링할지. 미리보기와 렌더러가 같은 값을 쓴다
   const video = useMemo(() => {
     if (kind === "sample") return story ? { component: SampleVideo, props: { story }, frames: DURATION_IN_FRAMES } : null;
-    return clip ? { component: ClipScene, props: { clip }, frames: DURATION[clip.kind] } : null;
-  }, [kind, story, clip]) as { component: ComponentType<Record<string, unknown>>; props: Record<string, unknown>; frames: number } | null;
+    return clip ? { component: renderGlb ? GlbScene : ShapeScene, props: { clip }, frames: DURATION[clip.kind] } : null;
+  }, [kind, story, clip, renderGlb, GlbScene, ShapeScene]) as { component: ComponentType<Record<string, unknown>>; props: Record<string, unknown>; frames: number } | null;
   // 임시 저장 키. 같은 경기라도 종류가 다르면 따로 둔다
-  const storeKey = kind === "sample" ? selected : `${selected}-${kind.toLowerCase()}`;
+  const storeKey = kind === "sample" ? selected : `${selected}-${kind.toLowerCase()}${renderGlb ? "-glb" : ""}`;
+
+  // 비교 화면은 위쪽 미리보기의 프레임을 따라간다
+  const previewing = !!video && progress === null;
+  useEffect(() => {
+    const main = mainPlayer.current;
+    if (!comparing || !previewing || !main) return;
+    // 이벤트가 React effect 안에서 오므로 바로 옮기면 갱신이 중첩된다. 다음 화면 갱신 때 최신 프레임으로 한 번만 옮긴다
+    let pending = 0;
+    const follow = () => {
+      if (pending) return;
+      pending = requestAnimationFrame(() => {
+        pending = 0;
+        otherPlayer.current?.seekTo(main.getCurrentFrame());
+      });
+    };
+    main.addEventListener("frameupdate", follow);
+    return () => {
+      cancelAnimationFrame(pending);
+      main.removeEventListener("frameupdate", follow);
+    };
+  }, [comparing, previewing, selected]);
+
+  useEffect(() => {
+    loadGround().then(setGround, (e) => setMessage(`바닥 텍스처를 불러오지 못해 단색 바닥을 씁니다: ${errorText(e)}`));
+  }, []);
+
+  // 이 브라우저에 저장해 둔 타자를 불러온다
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      const file = await loadBatterFile();
+      const model = file && await loadGlbModel(file);
+      // 불러오는 사이에 새 파일을 골랐으면 그것을 쓴다
+      if (live && model) setGlb((now) => now ?? model);
+    })().catch((e) => { if (live) setMessage(`저장된 타자 GLB를 불러오지 못했습니다. 파일을 다시 골라 주세요: ${errorText(e)}`); });
+    return () => { live = false; };
+  }, []);
+
+  /** 열 수 있는 파일만 저장한다. 실패하면 쓰던 타자를 그대로 둔다 */
+  async function chooseGlb(file: File | undefined) {
+    if (!file) return;
+    setMessage("");
+    try {
+      setGlb(await loadGlbModel(file));
+      setUseGlb(true);
+    } catch (e) {
+      setMessage(`타자 GLB를 열 수 없습니다: ${errorText(e)}`);
+      return;
+    }
+    try {
+      await saveBatterFile(file);
+    } catch (e) {
+      setMessage(`이번에는 쓸 수 있지만 브라우저에 저장하지 못했습니다: ${errorText(e)}`);
+    }
+  }
+
+  async function removeGlb() {
+    if (!window.confirm("이 브라우저에 저장한 타자 GLB를 지울까요? PC의 원본 파일은 그대로입니다.")) return;
+    try {
+      await deleteBatterFile();
+      setGlb(null);
+      setMeasure("");
+    } catch (e) {
+      setMessage(`저장된 타자 GLB를 지우지 못했습니다: ${errorText(e)}`);
+    }
+  }
 
   const refresh = useCallback(async () => {
     setStored(await loadVideos());
@@ -155,16 +244,46 @@ export default function VideoLab() {
           )}
         </div>
       )}
+      {kind === "HOME_RUN" && clip && (
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <label className="flex items-center gap-2">
+            타자 GLB
+            <input type="file" accept=".glb" disabled={rendering} onChange={(e) => void chooseGlb(e.target.files?.[0])} className="rounded border border-neutral-300 bg-white px-2 py-1" />
+          </label>
+          {/* 파일 칸은 비어 보여도 저장한 모델을 쓴다 */}
+          {glb && <span>저장됨: {glb.fileName}</span>}
+          {glb && <button onClick={() => void removeGlb()} disabled={rendering} className="text-red-700 underline disabled:opacity-50">저장 해제</button>}
+          {glb && (
+            <select aria-label="렌더링할 타자" value={useGlb ? "glb" : "current"} disabled={rendering} onChange={(e) => { setUseGlb(e.target.value === "glb"); setMeasure(""); }} className="rounded border border-neutral-300 bg-white px-2 py-2">
+              <option value="current">지금 타자 렌더링</option>
+              <option value="glb">GLB 타자 렌더링</option>
+            </select>
+          )}
+          <span className="text-neutral-500">파일은 이 브라우저에만 저장하고 서버로 보내지 않습니다. 스윙에만 쓰고 주루는 지금 타자입니다.</span>
+        </div>
+      )}
       {game.error && <p role="alert" className="text-sm text-red-700">{game.error}</p>}
       {kind !== "sample" && game.data?.result && !clip && <p className="text-sm text-neutral-500">이 경기에는 해당 장면이 없습니다. 다른 경기를 고르세요.</p>}
       {measure && <p role="status" className="text-sm font-medium">{measure}</p>}
       {message && <p role="alert" className="text-sm text-red-700">{message}</p>}
 
       {video && !rendering && (
-        <section className="max-w-3xl">
+        <section className={comparing ? "" : "max-w-3xl"}>
           <h2 className="mb-2 font-bold">미리보기</h2>
-          <Player key={`${selected}-${kind}`} component={video.component} inputProps={video.props} durationInFrames={video.frames} fps={FPS}
-            compositionWidth={WIDTH} compositionHeight={HEIGHT} style={{ width: "100%" }} controls />
+          <div className={comparing ? "grid gap-3 lg:grid-cols-2" : ""}>
+            <div>
+              {comparing && <p className="mb-1 text-sm">{renderGlb ? "GLB 타자" : "지금 타자"} (재생 조작)</p>}
+              <Player ref={mainPlayer} key={`${selected}-${kind}`} component={video.component} inputProps={video.props} durationInFrames={video.frames} fps={FPS}
+                compositionWidth={WIDTH} compositionHeight={HEIGHT} style={{ width: "100%" }} controls />
+            </div>
+            {comparing && GlbScene && (
+              <div>
+                <p className="mb-1 text-sm">{renderGlb ? "지금 타자" : "GLB 타자"} (같은 프레임)</p>
+                <Player ref={otherPlayer} key={`${selected}-other`} component={(renderGlb ? ShapeScene : GlbScene) as ComponentType<Record<string, unknown>>} inputProps={video.props} durationInFrames={video.frames} fps={FPS}
+                  compositionWidth={WIDTH} compositionHeight={HEIGHT} style={{ width: "100%" }} />
+              </div>
+            )}
+          </div>
         </section>
       )}
 
