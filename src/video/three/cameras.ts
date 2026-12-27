@@ -2,7 +2,7 @@
 
 import { interpolate } from "remotion";
 import { Vector3 } from "three";
-import { ARRIVE, LANDING, RELEASE } from "./scenes.ts";
+import { ARRIVE, LANDING, RELEASE, RUN_CUT } from "./scenes.ts";
 
 export interface Shot {
   position: Vector3;
@@ -15,6 +15,8 @@ export interface ShotInput {
   /** 우타 1, 좌타 -1. 포수가 타자를 가리지 않게 카메라는 타자 쪽 뒤에 둔다 */
   batSide: 1 | -1;
   ball: (frame: number) => Vector3;
+  /** 타자주자의 바닥 위치 */
+  runner: (frame: number) => Vector3;
 }
 
 const clamp = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
@@ -61,7 +63,7 @@ function walk(input: ShotInput): Shot {
 /** 근접 컷이 끝나는 프레임. 투수의 동작이 커지기 전에 넘어간다 */
 export const INTRO = 38;
 
-/** 홈런: 타자 근접 → 투구 → 타구 추적 → 담장 너머 */
+/** 홈런: 타자 근접 → 투구 → 타구 추적 → 담장 너머 → 1루로 뛰는 주자 */
 function homeRun(input: ShotInput): Shot {
   const { frame, batSide } = input;
   const ball = input.ball(frame);
@@ -85,6 +87,16 @@ function homeRun(input: ShotInput): Shot {
       // 공보다 아래를 겨눠 구장이 함께 보이게 한다
       target: base.target.lerp(new Vector3(ball.x, ball.y * 0.65, ball.z), t),
       fov: 34 + 6 * t,
+    };
+  }
+  if (frame >= RUN_CUT) {
+    // 1루 파울 지역에서 주자와 나란히 간다. 배경에 외야 관중석이 들어오는 쪽이다
+    const runner = input.runner(frame);
+    return {
+      position: runner.clone().add(new Vector3(3.6, 1.5, 3.2)),
+      // 위쪽 글자에 가리지 않게 머리 위를 겨눈다
+      target: runner.clone().add(new Vector3(0, 1.4, 0)),
+      fov: 34,
     };
   }
   const inward = landing.clone().setY(0).normalize();

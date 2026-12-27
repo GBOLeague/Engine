@@ -10,15 +10,17 @@ import {
   catchPose, COCKED, DEJECTED, FOLLOW, hitPose, LEG_UP, LOAD, SET, STANCE, STAND, THROWN,
 } from "./motions.ts";
 import type { BatterPose } from "./motions.ts";
-import { fenceRadius, MOUND_M, polar } from "./Stadium.tsx";
+import { BASE_M, fenceRadius, MOUND_M, polar } from "./Stadium.tsx";
 
 export const RELEASE = 60;
 /** 공이 홈플레이트에 닿는 프레임. 실제(약 0.45초)보다 조금 느리게 보여 준다 */
 export const ARRIVE = 78;
 export const LANDING = 210;
+/** 홈런이 담장을 넘은 뒤 주자를 보여 주는 컷이 시작되는 프레임 */
+export const RUN_CUT = LANDING + 54;
 
 export const DURATION: Record<ClipKind, number> = {
-  BALL: 150, CALLED_STRIKE: 150, SWING_MISS: 150, FOUL: 180, STRIKEOUT: 210, WALK: 210, HOME_RUN: 300,
+  BALL: 150, CALLED_STRIKE: 150, SWING_MISS: 150, FOUL: 180, STRIKEOUT: 210, WALK: 210, HOME_RUN: 360,
 };
 
 const CAMERA: Record<ClipKind, CameraName> = {
@@ -39,14 +41,24 @@ export interface SceneSpec {
   catcher: Array<[number, Pose]>;
   /** 타자가 1루로 뛰기 시작하는 프레임 */
   runFrom?: number;
+  /** 타자주자의 바닥 위치. 1루로 곧장 간다 */
+  runner: (frame: number) => Vector3;
   ball: (frame: number) => Vector3;
   /** 홈런일 때 담장 크기를 맞추는 비율 */
   fenceScale: number;
 }
 
-export function buildScene(clip: Clip): SceneSpec {
+/** 외부 모델을 쓸 때 동작에 맞추는 값. 없으면 도형 선수의 기본값이다 */
+export interface MotionFit {
+  /** 공을 놓기 전까지 프레임별 손안의 공 위치. 마지막 위치에서 놓는다 */
+  inHand?: Vector3[];
+  /** 발이 미끄러지지 않는 주루 속도(m/초) */
+  runSpeed?: number;
+}
+
+export function buildScene(clip: Clip, { inHand, runSpeed }: MotionFit = {}): SceneSpec {
   const mirror = clip.pitcher.hand === "R" ? 1 : -1;
-  const release = new Vector3(-0.4 * mirror, 1.75, -MOUND_M + 1.5);
+  const release = inHand?.[RELEASE] ?? new Vector3(-0.4 * mirror, 1.75, -MOUND_M + 1.5);
   const at = new Vector3(clip.pitch.x / 100, clip.pitch.z / 100, -0.2); // 기록된 투구 위치
   const hit = clip.kind === "FOUL" || clip.kind === "HOME_RUN";
   // 맞지 않은 공은 그대로 뒤로 흘러 미트에 들어간다
@@ -94,14 +106,26 @@ export function buildScene(clip: Clip): SceneSpec {
     flight = (frame) => new Vector3().lerpVectors(at, mitt, interpolate(frame, [ARRIVE, ARRIVE + 2], [0, 1], clamp));
   }
 
+  const frames = DURATION[clip.kind];
+  const runFrom = clip.kind === "HOME_RUN" ? ARRIVE + 42 : clip.kind === "WALK" ? ARRIVE + 40 : undefined;
+  const box = new Vector3(clip.batter.hand === "R" ? -0.8 : 0.8, 0, 0);
+  const first = new Vector3(BASE_M / Math.SQRT2, 0, -BASE_M / Math.SQRT2);
+  const runner = (frame: number) => {
+    if (runFrom === undefined) return box.clone();
+    const run = runSpeed
+      ? Math.min(1, (Math.max(0, frame - runFrom) / 30) * runSpeed / box.distanceTo(first))
+      : interpolate(frame, [runFrom, frames], [0, clip.kind === "WALK" ? 0.55 : 0.95], clamp);
+    return box.clone().lerp(first, run);
+  };
+
   return {
-    frames: DURATION[clip.kind],
+    frames,
     camera: CAMERA[clip.kind],
     pitcher, batter, catcher,
-    runFrom: clip.kind === "HOME_RUN" ? ARRIVE + 42 : clip.kind === "WALK" ? ARRIVE + 40 : undefined,
+    runFrom, runner,
     fenceScale,
     ball: (frame) => {
-      if (frame < RELEASE) return release.clone();
+      if (frame < RELEASE) return (inHand?.[Math.max(0, Math.floor(frame))] ?? release).clone();
       if (frame < ARRIVE) return new Vector3().lerpVectors(release, at, (frame - RELEASE) / (ARRIVE - RELEASE));
       return flight(frame);
     },

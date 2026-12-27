@@ -1,4 +1,4 @@
-// 외부에서 만든 타자 GLB(무료 에셋 시험, video-pipeline.md §8.3)를 읽고 스윙 자세를 계산한다.
+// 외부에서 만든 선수 GLB(video-pipeline.md §8.3)를 읽고 스윙·투구·달리기 자세를 계산한다.
 // 원본은 저장소와 public/에 두지 않는다. 관리자가 고른 파일을 브라우저 안에서만 읽는다.
 
 import { AnimationMixer, Matrix4, Mesh, Object3D, Quaternion, SkinnedMesh, Vector3 } from "three";
@@ -10,14 +10,25 @@ export interface GlbModel {
   fileName: string;
   scene: Object3D;
   swing: AnimationClip;
+  /** 투구와 달리기는 없을 수 있다(타자만 든 이전 파일). 없으면 도형 선수를 쓴다 */
+  pitch?: AnimationClip;
+  run?: AnimationClip;
 }
 
 const FPS = 30;
 /** 배트가 홈플레이트를 가로지르는 동작 프레임. 손가락 뼈로 잰 배트 방향이 플레이트를 향하는 때다 */
 export const CONTACT_FRAME = 43;
 const FIRST_FRAME = 1;
+/** 투수가 공을 놓는 동작 프레임. 손이 머리 앞으로 나와 내려가기 시작하는 때다 */
+export const RELEASE_FRAME = 61;
+/** 달리기 한 주기(두 걸음)의 동작 프레임 수. 처음과 끝 자세가 같다 */
+const RUN_CYCLE = 25;
+/** 원본보다 빠르게 재생하는 비율 */
+const RUN_RATE = 1.3;
 /** 지금 타자와 비슷한 키가 되게 키운다 (원본은 모자를 빼고 약 1.68m) */
 export const MODEL_SCALE = 1.07;
+/** 발이 땅에서 미끄러지지 않는 이동 속도(m/초). 디딘 발이 원본에서 초당 2.25m 뒤로 간다 */
+export const RUN_SPEED = 2.25 * MODEL_SCALE * RUN_RATE;
 /** 배트 길이(m, 모델 좌표)와 왼손이 잡는 위치 */
 const BAT_LENGTH = 0.79;
 const GRIP = 0.075;
@@ -27,6 +38,7 @@ const SWEET_SPOT = 0.8;
 const MATERIALS = ["skin", "eyes", "hair", "shirt", "pants", "shoes", "cap"];
 const ARMS = [["LeftArm", "LeftForeArm", "LeftHand"], ["RightArm", "RightForeArm", "RightHand"]] as const;
 const BONES = ["Head", "LeftHandIndex1", "LeftHandPinky1", "LeftHandMiddle1", "LeftHandMiddle3", "Spine", ...ARMS.flat()];
+const PITCH_BONES = ["RightHandMiddle1", "RightHandMiddle3"];
 /** 보정이 바꾸는 관절 */
 const AIMED = ["Spine", ...ARMS.flat()];
 /** 팔 보정이 걸리는 동작 프레임: 시작, 타격, 끝. 끝은 오른손이 배트를 놓은 뒤다 */
@@ -49,14 +61,15 @@ export function checkModel(fileName: string, scene: Object3D, animations: Animat
   scene.traverse((o) => {
     if (o instanceof SkinnedMesh) for (const m of [o.material].flat()) found.add(m.name);
   });
-  const swing = animations.find((a) => a.name === "swing");
+  const clip = (name: string) => animations.find((a) => a.name === name);
+  const swing = clip("swing"), pitch = clip("pitch"), run = clip("run");
   const missing = [
     ...(swing ? [] : ["동작 swing"]),
     ...MATERIALS.filter((m) => !found.has(m)).map((m) => `재질 ${m}`),
-    ...BONES.filter((b) => !scene.getObjectByName(boneName(b))).map((b) => `뼈 ${b}`),
+    ...[...BONES, ...(pitch ? PITCH_BONES : [])].filter((b) => !scene.getObjectByName(boneName(b))).map((b) => `뼈 ${b}`),
   ];
-  if (!swing || missing.length) throw new Error(`타자 GLB에 필요한 항목이 없습니다: ${missing.join(", ")}`);
-  return { fileName, scene, swing };
+  if (!swing || missing.length) throw new Error(`선수 GLB에 필요한 항목이 없습니다: ${missing.join(", ")}`);
+  return { fileName, scene, swing, pitch, run };
 }
 
 export async function loadGlbModel(file: File): Promise<GlbModel> {
@@ -64,11 +77,22 @@ export async function loadGlbModel(file: File): Promise<GlbModel> {
   return checkModel(file.name, scene, animations);
 }
 
+/** 동작 시각(초)을 동작 안으로 제한한다. 끝에 닿으면 재생이 멈춘 상태가 되어 되감을 수 없으므로 조금 앞에서 멈춘다 */
+const within = (time: number, duration: number) => Math.min(duration - 0.001, Math.max(FIRST_FRAME / FPS, time));
+
 /** 장면 프레임을 동작 시각(초)으로 바꾼다. 공이 도착하는 `arrive`에 배트가 맞는다 */
 export function swingTime(frame: number, arrive: number, duration: number): number {
-  const at = (CONTACT_FRAME + frame - arrive) / FPS;
-  // 동작이 끝에 닿으면 재생이 멈춘 상태가 되어 되감을 수 없으므로 조금 앞에서 멈춘다
-  return Math.min(duration - 0.001, Math.max(FIRST_FRAME / FPS, at));
+  return within((CONTACT_FRAME + frame - arrive) / FPS, duration);
+}
+
+/** 장면의 `release` 프레임에 공을 놓는다. 동작이 끝나면 마지막 자세로 선다 */
+export function pitchTime(frame: number, release: number, duration: number): number {
+  return within((RELEASE_FRAME + frame - release) / FPS, duration);
+}
+
+/** 달리기 시작부터 지난 프레임을 되풀이되는 동작 시각(초)으로 바꾼다 */
+export function runTime(elapsed: number): number {
+  return (FIRST_FRAME + ((Math.max(0, elapsed) * RUN_RATE) % RUN_CYCLE)) / FPS;
 }
 
 /** 동작 프레임별 팔 보정의 세기(0~1). 타격 순간에만 1이고 앞뒤로 부드럽게 사라진다 */
@@ -96,45 +120,100 @@ export interface SwingPose {
 }
 
 /** 장면마다 따로 움직이는 복사본. 도형은 원본과 함께 쓴다 */
-export class SwingRig {
+export class BodyRig {
   readonly root: Object3D;
   readonly meshes: SkinnedMesh[] = [];
+  protected readonly bones: Record<string, Object3D>;
+  protected readonly duration: number;
   private readonly mixer: AnimationMixer;
-  private readonly duration: number;
-  private readonly bones: Record<string, Object3D>;
   private readonly headInverse: Matrix4;
-  /** 보정하기 전 관절의 회전. mixer는 값이 그대로면 다시 쓰지 않으므로 직접 되돌린다 */
-  private readonly unaimed = new Map<Object3D, Quaternion>();
 
-  constructor(model: GlbModel) {
+  constructor(model: GlbModel, clip: AnimationClip) {
     this.root = clone(model.scene);
     this.root.traverse((o) => {
       if (o instanceof Mesh) o.frustumCulled = false; // 뼈로 움직인 뒤의 크기를 three가 알지 못한다
       if (o instanceof SkinnedMesh) this.meshes.push(o);
     });
-    this.bones = Object.fromEntries(BONES.map((b) => [b, this.root.getObjectByName(boneName(b))!]));
+    this.bones = Object.fromEntries([...BONES, ...PITCH_BONES].map((b) => [b, this.root.getObjectByName(boneName(b))!]));
     const { skeleton } = this.meshes[0];
     this.headInverse = skeleton.boneInverses[skeleton.bones.findIndex((b) => b === this.bones.Head)];
     this.mixer = new AnimationMixer(this.root);
-    this.mixer.clipAction(model.swing).play();
-    this.duration = model.swing.duration;
+    this.mixer.clipAction(clip).play();
+    this.duration = clip.duration;
+  }
+
+  protected play(time: number) {
+    this.mixer.setTime(time);
+    this.root.updateMatrixWorld(true);
+  }
+
+  protected at(bone: string): Vector3 {
+    // worldToLocal은 부모 행렬만 새로 고쳐 뼈와 어긋나므로, play에서 갱신한 행렬만 쓴다
+    return new Vector3().setFromMatrixPosition(this.bones[bone].matrixWorld).applyMatrix4(this.root.matrixWorld.clone().invert());
+  }
+
+  /** 원본 자세(바인드) 좌표를 지금 머리 위치로 옮기는 행렬. 헬멧을 붙일 때 쓴다 */
+  protected head(): Matrix4 {
+    return this.root.matrixWorld.clone().invert().multiply(this.bones.Head.matrixWorld).multiply(this.headInverse);
+  }
+
+  /** GPU 자원만 놓는다. React가 정리한 뒤 같은 rig를 다시 쓸 수 있으므로 동작은 멈추지 않는다 */
+  dispose() {
+    for (const m of this.meshes) m.skeleton.dispose();
+  }
+}
+
+/** 투수. 좌표는 모델 좌표이고 -x가 홈플레이트 쪽이다(우완 기준) */
+export class PitchRig extends BodyRig {
+  constructor(model: GlbModel) {
+    if (!model.pitch) throw new Error("선수 GLB에 투구 동작이 없습니다");
+    super(model, model.pitch);
+  }
+
+  /** 던지는 손의 공 위치와, 왼손 글러브 자리(+y 손가락 쪽, +x 엄지 쪽)를 돌려준다 */
+  pose(frame: number, release: number): { ball: Vector3; glove: Matrix4 } {
+    this.play(pitchTime(frame, release, this.duration));
+    const palm = this.at("LeftHandMiddle1");
+    const y = palm.clone().sub(this.at("LeftHand")).normalize();
+    const x = this.at("LeftHandIndex1").sub(this.at("LeftHandPinky1"));
+    x.addScaledVector(y, -x.dot(y)).normalize();
+    return {
+      ball: this.at("RightHandMiddle1").lerp(this.at("RightHandMiddle3"), 0.5),
+      glove: new Matrix4().makeBasis(x, y, x.clone().cross(y)).setPosition(palm),
+    };
+  }
+}
+
+/** 제자리 달리기. 모델 좌표의 -x로 달린다. 이동은 장면이 RUN_SPEED로 한다 */
+export class RunRig extends BodyRig {
+  constructor(model: GlbModel) {
+    if (!model.run) throw new Error("선수 GLB에 달리기 동작이 없습니다");
+    super(model, model.run);
+  }
+
+  pose(elapsed: number): { head: Matrix4 } {
+    this.play(runTime(elapsed));
+    return { head: this.head() };
+  }
+}
+
+export class SwingRig extends BodyRig {
+  /** 보정하기 전 관절의 회전. mixer는 값이 그대로면 다시 쓰지 않으므로 직접 되돌린다 */
+  private readonly unaimed = new Map<Object3D, Quaternion>();
+
+  constructor(model: GlbModel) {
+    super(model, model.swing);
   }
 
   /** 자세를 바꾸고 배트·머리 위치를 모델 좌표로 돌려준다. 같은 프레임이면 언제나 같은 값이다 */
   pose(frame: number, arrive: number, aim?: Aim): SwingPose {
     for (const [bone, q] of this.unaimed) bone.quaternion.copy(q);
     const time = swingTime(frame, arrive, this.duration);
-    this.mixer.setTime(time);
-    this.root.updateMatrixWorld(true);
+    this.play(time);
     for (const name of AIMED) this.unaimed.set(this.bones[name], this.bones[name].quaternion.clone());
     const weight = aim ? aimWeight(time * FPS) : 0;
     if (aim && weight > 0) this.moveArms(aim, weight);
     return this.read();
-  }
-
-  private at(bone: string): Vector3 {
-    // worldToLocal은 부모 행렬만 새로 고쳐 뼈와 어긋나므로, pose에서 갱신한 행렬만 쓴다
-    return new Vector3().setFromMatrixPosition(this.bones[bone].matrixWorld).applyMatrix4(this.root.matrixWorld.clone().invert());
   }
 
   /** 모델 좌표에서 본 회전. 좌타는 바깥에서 좌우를 뒤집으므로 matrixWorld로 구하지 않는다 */
@@ -207,7 +286,6 @@ export class SwingRig {
   }
 
   private read(): SwingPose {
-    const toModel = this.root.matrixWorld.clone().invert();
     const at = (bone: string) => this.at(bone);
     // 왼손은 스윙 내내 배트를 놓지 않는다. 새끼손가락에서 집게손가락 쪽이 배트 끝 방향이다
     const axis = at("LeftHandIndex1").sub(at("LeftHandPinky1")).normalize();
@@ -216,7 +294,7 @@ export class SwingRig {
     return {
       knob,
       tip: knob.clone().addScaledVector(axis, BAT_LENGTH),
-      head: toModel.multiply(this.bones.Head.matrixWorld).multiply(this.headInverse),
+      head: this.head(),
     };
   }
 
@@ -241,10 +319,5 @@ export class SwingRig {
     const reaching = ball.clone().sub(middle).setY(0).multiplyScalar(1 - STAND_SHARE);
     const stand = move.clone().setY(0).sub(reaching);
     return { rotation: new Quaternion().setFromUnitVectors(axis, aimed), shift: move.sub(stand), stand };
-  }
-
-  /** GPU 자원만 놓는다. React가 정리한 뒤 같은 rig를 다시 쓸 수 있으므로 동작은 멈추지 않는다 */
-  dispose() {
-    for (const m of this.meshes) m.skeleton.dispose();
   }
 }

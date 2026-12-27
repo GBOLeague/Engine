@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   AnimationClip, Bone, BufferGeometry, Group, MeshStandardMaterial, Quaternion, QuaternionKeyframeTrack, Skeleton, SkinnedMesh, Vector3,
 } from "three";
-import { aimWeight, checkModel, CONTACT_FRAME, swingTime, SwingRig } from "./glbModel.ts";
+import { aimWeight, checkModel, CONTACT_FRAME, MODEL_SCALE, PitchRig, pitchTime, RELEASE_FRAME, RUN_SPEED, RunRig, runTime, swingTime, SwingRig } from "./glbModel.ts";
 
 const ARRIVE = 78;
 
@@ -15,6 +15,7 @@ const JOINTS: Array<[name: string, parent: string | null, at: [number, number, n
   ["LeftHandIndex1", "LeftHand", [-0.2, 0.95, -0.59]], ["LeftHandPinky1", "LeftHand", [-0.2, 0.97, -0.52]],
   ["LeftHandMiddle1", "LeftHand", [-0.2, 0.96, -0.56]], ["LeftHandMiddle3", "LeftHand", [-0.2, 0.94, -0.56]],
   ["RightArm", "Spine", [0.05, 1.25, -0.25]], ["RightForeArm", "RightArm", [0.02, 1.02, -0.38]], ["RightHand", "RightForeArm", [-0.16, 0.93, -0.58]],
+  ["RightHandMiddle1", "RightHand", [-0.24, 0.93, -0.58]], ["RightHandMiddle3", "RightHand", [-0.3, 0.93, -0.58]],
 ];
 
 function fakeScene(materials: string[]) {
@@ -94,4 +95,37 @@ test("GLB 정리 뒤에도 같은 자세를 만든다 (React가 정리한 rig를
   assert.ok(before.distanceTo(rig.pose(0, ARRIVE).tip) > 0.05); // 동작이 실제로 움직인다
   rig.dispose();
   assert.ok(before.distanceTo(rig.pose(ARRIVE, ARRIVE).tip) < 1e-9);
+});
+
+test("GLB 투구: 릴리스 프레임에 공을 놓고, 끝나면 마지막 자세로 선다", () => {
+  const duration = 157 / 30;
+  assert.ok(Math.abs(pitchTime(60, 60, duration) - RELEASE_FRAME / 30) < 1e-9);
+  assert.equal(pitchTime(0, 60, duration), 1 / 30);
+  assert.ok(pitchTime(300, 60, duration) < duration);
+});
+
+test("GLB 투구: 공은 오른손 손가락, 글러브는 왼손에 있고 되감아도 같다", () => {
+  const turn = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), 1);
+  const track = new QuaternionKeyframeTrack("mixamorigRightArm.quaternion", [0, 157 / 30], [0, 0, 0, 1, ...turn.toArray()]);
+  const model = checkModel("a.glb", fakeScene(ALL), [new AnimationClip("swing", 1, []), new AnimationClip("pitch", 157 / 30, [track])]);
+  const rig = new PitchRig(model);
+  const first = rig.pose(0, 60), last = rig.pose(290, 60), again = rig.pose(0, 60);
+  assert.ok(first.ball.distanceTo(last.ball) > 0.1);
+  assert.ok(first.ball.distanceTo(again.ball) < 1e-9);
+  assert.ok(first.ball.distanceTo(new Vector3(-0.27, 0.93, -0.58)) < 0.02);
+  assert.ok(new Vector3().setFromMatrixPosition(first.glove).distanceTo(new Vector3(-0.2, 0.96, -0.56)) < 1e-6);
+  assert.ok(Math.abs(first.glove.determinant() - 1) < 1e-6);
+});
+
+test("GLB 달리기: 주기마다 되풀이되고, 이동 속도는 재생 속도에 맞는다", () => {
+  for (let f = 0; f < 300; f++) assert.ok(runTime(f) >= 1 / 30 && runTime(f) < 26 / 30);
+  // 원본에서 디딘 발은 초당 2.25m 뒤로 간다. 한 프레임에 재생되는 동작과 이동 거리가 같아야 한다
+  assert.ok(Math.abs((runTime(1) - runTime(0)) * 2.25 * MODEL_SCALE - RUN_SPEED / 30) < 1e-9);
+});
+
+test("타자만 든 이전 GLB도 열리고, 없는 동작은 비어 있다", () => {
+  const model = checkModel("batter.glb", fakeScene(ALL), [new AnimationClip("swing", 1, [])]);
+  assert.equal(model.pitch, undefined);
+  assert.throws(() => new PitchRig(model), /투구 동작/);
+  assert.throws(() => new RunRig(model), /달리기 동작/);
 });

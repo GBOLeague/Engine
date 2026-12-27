@@ -1,4 +1,4 @@
-// 타자 GLB 원본을 이 브라우저에만 보관한다(video-pipeline.md §8.3). 서버로 보내지 않는다.
+// 선수 GLB(스윙·투구·달리기) 원본을 이 브라우저에만 보관한다(video-pipeline.md §8.3). 서버로 보내지 않는다.
 // 영상 임시 보관(videoStore.ts)과 따로 지울 수 있게 데이터베이스를 나눈다.
 
 const STORE = "models";
