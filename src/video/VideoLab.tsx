@@ -38,7 +38,7 @@ export default function VideoLab() {
   const [usage, setUsage] = useState("");
   const [kind, setKind] = useState<"sample" | ClipKind>("sample");
   const [glb, setGlb] = useState<GlbModel | null>(null);
-  /** 채택한 GLB 타자가 기본이다. 파일이 없으면 도형 타자를 쓴다 */
+  /** GLB 선수가 기본이다. 파일이 없으면 도형 선수를 쓴다 */
   const [useGlb, setUseGlb] = useState(true);
   /** 바닥의 잔디·흙 결. 읽기 전이나 실패하면 단색 바닥이다 */
   const [ground, setGround] = useState<Ground>();
@@ -75,8 +75,8 @@ export default function VideoLab() {
     if (!glb) return null;
     return function GlbClipScene({ clip }: { clip: Clip }) { return <ClipScene clip={clip} glb={glb} ground={ground} />; };
   }, [glb, ground]);
-  /** 외부 모델은 홈런 스윙에만 쓴다 */
-  const comparing = kind === "HOME_RUN" && !!GlbScene;
+  /** 투수는 모든 3D 장면에, 타자는 홈런에만 외부 모델을 쓴다 */
+  const comparing = kind !== "sample" && !!GlbScene && (kind === "HOME_RUN" || !!glb?.pitch);
   const renderGlb = comparing && useGlb;
 
   // 무엇을 렌더링할지. 미리보기와 렌더러가 같은 값을 쓴다
@@ -112,7 +112,7 @@ export default function VideoLab() {
     loadGround().then(setGround, (e) => setMessage(`바닥 텍스처를 불러오지 못해 단색 바닥을 씁니다: ${errorText(e)}`));
   }, []);
 
-  // 이 브라우저에 저장해 둔 타자를 불러온다
+  // 이 브라우저에 저장해 둔 선수를 불러온다
   useEffect(() => {
     let live = true;
     (async () => {
@@ -120,11 +120,11 @@ export default function VideoLab() {
       const model = file && await loadGlbModel(file);
       // 불러오는 사이에 새 파일을 골랐으면 그것을 쓴다
       if (live && model) setGlb((now) => now ?? model);
-    })().catch((e) => { if (live) setMessage(`저장된 타자 GLB를 불러오지 못했습니다. 파일을 다시 골라 주세요: ${errorText(e)}`); });
+    })().catch((e) => { if (live) setMessage(`저장된 선수 GLB를 불러오지 못했습니다. 파일을 다시 골라 주세요: ${errorText(e)}`); });
     return () => { live = false; };
   }, []);
 
-  /** 열 수 있는 파일만 저장한다. 실패하면 쓰던 타자를 그대로 둔다 */
+  /** 열 수 있는 파일만 저장한다. 실패하면 쓰던 선수를 그대로 둔다 */
   async function chooseGlb(file: File | undefined) {
     if (!file) return;
     setMessage("");
@@ -132,7 +132,7 @@ export default function VideoLab() {
       setGlb(await loadGlbModel(file));
       setUseGlb(true);
     } catch (e) {
-      setMessage(`타자 GLB를 열 수 없습니다: ${errorText(e)}`);
+      setMessage(`선수 GLB를 열 수 없습니다: ${errorText(e)}`);
       return;
     }
     try {
@@ -143,13 +143,13 @@ export default function VideoLab() {
   }
 
   async function removeGlb() {
-    if (!window.confirm("이 브라우저에 저장한 타자 GLB를 지울까요? PC의 원본 파일은 그대로입니다.")) return;
+    if (!window.confirm("이 브라우저에 저장한 선수 GLB를 지울까요? PC의 원본 파일은 그대로입니다.")) return;
     try {
       await deleteBatterFile();
       setGlb(null);
       setMeasure("");
     } catch (e) {
-      setMessage(`저장된 타자 GLB를 지우지 못했습니다: ${errorText(e)}`);
+      setMessage(`저장된 선수 GLB를 지우지 못했습니다: ${errorText(e)}`);
     }
   }
 
@@ -244,22 +244,22 @@ export default function VideoLab() {
           )}
         </div>
       )}
-      {kind === "HOME_RUN" && clip && (
+      {kind !== "sample" && clip && (
         <div className="flex flex-wrap items-center gap-3 text-sm">
           <label className="flex items-center gap-2">
-            타자 GLB
+            선수 GLB
             <input type="file" accept=".glb" disabled={rendering} onChange={(e) => void chooseGlb(e.target.files?.[0])} className="rounded border border-neutral-300 bg-white px-2 py-1" />
           </label>
           {/* 파일 칸은 비어 보여도 저장한 모델을 쓴다 */}
           {glb && <span>저장됨: {glb.fileName}</span>}
           {glb && <button onClick={() => void removeGlb()} disabled={rendering} className="text-red-700 underline disabled:opacity-50">저장 해제</button>}
-          {glb && (
-            <select aria-label="렌더링할 타자" value={useGlb ? "glb" : "current"} disabled={rendering} onChange={(e) => { setUseGlb(e.target.value === "glb"); setMeasure(""); }} className="rounded border border-neutral-300 bg-white px-2 py-2">
-              <option value="current">지금 타자 렌더링</option>
-              <option value="glb">GLB 타자 렌더링</option>
+          {comparing && (
+            <select aria-label="렌더링할 선수" value={useGlb ? "glb" : "current"} disabled={rendering} onChange={(e) => { setUseGlb(e.target.value === "glb"); setMeasure(""); }} className="rounded border border-neutral-300 bg-white px-2 py-2">
+              <option value="current">도형 선수 렌더링</option>
+              <option value="glb">GLB 선수 렌더링</option>
             </select>
           )}
-          <span className="text-neutral-500">파일은 이 브라우저에만 저장하고 서버로 보내지 않습니다. 스윙에만 쓰고 주루는 지금 타자입니다.</span>
+          <span className="text-neutral-500">파일은 이 브라우저에만 저장하고 서버로 보내지 않습니다. 투수는 모든 3D 장면에, 타자는 홈런에만 씁니다.{glb && (!glb.pitch || !glb.run) && " 저장된 파일에 투구나 달리기 동작이 없어 그 부분은 도형 선수로 그립니다."}</span>
         </div>
       )}
       {game.error && <p role="alert" className="text-sm text-red-700">{game.error}</p>}
@@ -272,13 +272,13 @@ export default function VideoLab() {
           <h2 className="mb-2 font-bold">미리보기</h2>
           <div className={comparing ? "grid gap-3 lg:grid-cols-2" : ""}>
             <div>
-              {comparing && <p className="mb-1 text-sm">{renderGlb ? "GLB 타자" : "지금 타자"} (재생 조작)</p>}
+              {comparing && <p className="mb-1 text-sm">{renderGlb ? "GLB 선수" : "도형 선수"} (재생 조작)</p>}
               <Player ref={mainPlayer} key={`${selected}-${kind}`} component={video.component} inputProps={video.props} durationInFrames={video.frames} fps={FPS}
                 compositionWidth={WIDTH} compositionHeight={HEIGHT} style={{ width: "100%" }} controls />
             </div>
             {comparing && GlbScene && (
               <div>
-                <p className="mb-1 text-sm">{renderGlb ? "지금 타자" : "GLB 타자"} (같은 프레임)</p>
+                <p className="mb-1 text-sm">{renderGlb ? "도형 선수" : "GLB 선수"} (같은 프레임)</p>
                 <Player ref={otherPlayer} key={`${selected}-other`} component={(renderGlb ? ShapeScene : GlbScene) as ComponentType<Record<string, unknown>>} inputProps={video.props} durationInFrames={video.frames} fps={FPS}
                   compositionWidth={WIDTH} compositionHeight={HEIGHT} style={{ width: "100%" }} />
               </div>

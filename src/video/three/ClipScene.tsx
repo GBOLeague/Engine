@@ -1,9 +1,11 @@
 // 3D 장면 하나를 그린다. 무엇을 어떻게 보여 줄지는 scenes.ts(동작·공 경로)와 cameras.ts(구도)에 있다.
 // 공의 방향·비거리·투구 위치와 화면의 글자는 기록값이고, 공이 그리는 곡선과 선수 동작은 연출이다(video-pipeline.md §3).
 
+import { useMemo } from "react";
 import { useThree } from "@react-three/fiber";
 import { ThreeCanvas } from "@remotion/three";
 import { AbsoluteFill, interpolate, useCurrentFrame } from "remotion";
+import { Vector3 } from "three";
 import type { PerspectiveCamera } from "three";
 import { Batter } from "./Batter.tsx";
 import { CAMERAS, INTRO } from "./cameras.ts";
@@ -11,19 +13,24 @@ import type { Clip } from "./clip.ts";
 import { Figure, poseAt } from "./Figure.tsx";
 import type { Uniform } from "./Figure.tsx";
 import { GlbBatter, PLATE_Z } from "./GlbBatter.tsx";
+import { ballInHand, GlbPitcher } from "./GlbPitcher.tsx";
+import { GlbRunner } from "./GlbRunner.tsx";
+import { RUN_SPEED } from "./glbModel.ts";
 import type { GlbModel } from "./glbModel.ts";
 import type { Ground } from "./ground.ts";
 import { Lights, Shadowed } from "./look.tsx";
 import { jogPose, READY, STAND } from "./motions.ts";
 import { Overlay } from "./Overlay.tsx";
-import { ARRIVE, buildScene, CATCHER_Z, LANDING } from "./scenes.ts";
+import { ARRIVE, buildScene, CATCHER_Z, LANDING, RELEASE } from "./scenes.ts";
 import type { SceneSpec } from "./scenes.ts";
-import { BASE_M, fenceRadius, MOUND_M, polar, Stadium } from "./Stadium.tsx";
+import { fenceRadius, MOUND_M, polar, Stadium } from "./Stadium.tsx";
 
 const UNIFORM: Record<"away" | "home", Uniform> = {
   away: { shirt: "#2563eb", pants: "#cbd5e1", cap: "#1e3a8a" },
   home: { shirt: "#dc2626", pants: "#f8fafc", cap: "#7f1d1d" },
 };
+/** 마운드 위에서 투수가 서는 높이 */
+const MOUND_Y = 0.2;
 const clamp = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
 /** 내야 4명과 외야 3명의 [방향(도), 거리(m)] */
 const FIELDERS: Array<[number, number]> = [[33, 31], [14, 38], [-14, 38], [-33, 31], [-29, 85], [0, 95], [29, 85]];
@@ -31,7 +38,7 @@ const FIELDERS: Array<[number, number]> = [[33, 31], [14, 38], [-14, 38], [-33, 
 function Camera({ clip, scene }: { clip: Clip; scene: SceneSpec }) {
   const frame = useCurrentFrame();
   const camera = useThree((s) => s.camera) as PerspectiveCamera;
-  const shot = CAMERAS[scene.camera]({ frame, batSide: clip.batter.hand === "R" ? 1 : -1, ball: scene.ball });
+  const shot = CAMERAS[scene.camera]({ frame, batSide: clip.batter.hand === "R" ? 1 : -1, ball: scene.ball, runner: scene.runner });
   camera.position.copy(shot.position);
   camera.fov = shot.fov;
   camera.near = 0.1;
@@ -54,9 +61,6 @@ function Actors({ clip, scene, glb }: { clip: Clip; scene: SceneSpec; glb?: GlbM
   const mood = clip.kind === "STRIKEOUT" && frame > ARRIVE + 40 ? "down"
     : clip.swung && frame >= ARRIVE - 8 && frame < ARRIVE + 30 ? "effort" : "focus";
   const running = scene.runFrom !== undefined && frame >= scene.runFrom;
-  // 타자주자: 1루 쪽으로 뛴다
-  const run = scene.runFrom === undefined ? 0 : interpolate(frame, [scene.runFrom, scene.frames], [0, clip.kind === "WALK" ? 0.55 : 0.95], clamp);
-  const first = BASE_M / Math.SQRT2;
   const homeRun = clip.kind === "HOME_RUN";
   // 홈런 타구 쪽 외야수는 담장으로 물러나다 멈춘다
   const direction = clip.ball?.directionDeg ?? 0;
@@ -68,23 +72,29 @@ function Actors({ clip, scene, glb }: { clip: Clip; scene: SceneSpec; glb?: GlbM
   return (
     <group>
       {/* 선수는 -z를 보므로 투수는 180도 돌려 포수를 보게 한다 */}
-      <group position={[0, 0.2, -MOUND_M]} rotation={[0, Math.PI, 0]}>
-        <group scale={[mirror, 1, 1]}><Figure pose={poseAt(frame, scene.pitcher)} uniform={defense} glove="L" /></group>
+      <group position={[0, MOUND_Y, -MOUND_M]} rotation={[0, Math.PI, 0]}>
+        <group scale={[mirror, 1, 1]}>
+          {glb?.pitch
+            ? <GlbPitcher model={glb} frame={frame} release={RELEASE} uniform={defense} />
+            : <Figure pose={poseAt(frame, scene.pitcher)} uniform={defense} glove="L" />}
+        </group>
       </group>
       <group position={[0, 0, CATCHER_Z]}>
         <Figure pose={poseAt(frame, scene.catcher)} uniform={defense} glove="mitt" gear="catcher" />
       </group>
 
       {running ? (
-        <group position={[-batSide * 0.8 + (first + batSide * 0.8) * run, 0, -first * run]} rotation={[0, -Math.PI / 4, 0]}>
-          <Batter pose={jogPose(frame)} uniform={offense} cell={0.022} mood={homeRun ? "joy" : "focus"} />
+        <group position={scene.runner(frame)} rotation={[0, -Math.PI / 4, 0]}>
+          {homeRun && glb?.run
+            ? <GlbRunner model={glb} elapsed={frame - scene.runFrom!} uniform={offense} />
+            : <Batter pose={jogPose(frame)} uniform={offense} cell={0.022} mood={homeRun ? "joy" : "focus"} />}
         </group>
       ) : (
         <Shadowed><group scale={[batSide, 1, 1]}>
           {/* 타석: 홈플레이트를 보도록 90도 돌린다 */}
           <group position={[-0.85, 0, -0.1]} rotation={[0, -Math.PI / 2, 0]}>
             {glb && homeRun ? (
-              // 스윙 동작만 있어 홈런에만 쓴다. 기록된 투구 위치를 이 그룹 좌표로 바꿔 넘긴다
+              // 기록된 투구 위치를 이 그룹 좌표로 바꿔 넘긴다
               <GlbBatter model={glb} frame={frame} arrive={ARRIVE} ball={[contact.z + 0.1, contact.y, PLATE_Z - batSide * contact.x]} uniform={offense} />
             ) : (
               <Batter pose={batter} uniform={offense} bat={batter} watch={watch} mood={mood} cell={homeRun && frame < INTRO ? 0.011 : undefined} blob={false} />
@@ -129,9 +139,15 @@ function Actors({ clip, scene, glb }: { clip: Clip; scene: SceneSpec; glb?: GlbM
   );
 }
 
-/** glb를 주면 홈런 스윙에 외부 모델을 쓴다(시험). 없으면 지금 타자다. ground를 주면 바닥에 결을 입힌다 */
+/** glb를 주면 투수와 홈런 타자에 외부 모델을 쓴다. 없는 동작은 도형 선수다. ground를 주면 바닥에 결을 입힌다 */
 export function ClipScene({ clip, glb, ground }: { clip: Clip; glb?: GlbModel; ground?: Ground }) {
-  const scene = buildScene(clip);
+  const inHand = useMemo(() => {
+    if (!glb?.pitch) return undefined;
+    // 투수 좌표를 구장 좌표로: 좌완은 좌우를 뒤집고, 180도 돌려 마운드에 세운다
+    const mirror = clip.pitcher.hand === "R" ? 1 : -1;
+    return ballInHand(glb, RELEASE).map((p) => new Vector3(-p.x * mirror, p.y + MOUND_Y, -p.z - MOUND_M));
+  }, [glb, clip.pitcher.hand]);
+  const scene = buildScene(clip, { inHand, runSpeed: clip.kind === "HOME_RUN" && glb?.run ? RUN_SPEED : undefined });
   return (
     <AbsoluteFill style={{ backgroundColor: "#7dbbe8", color: "#ffffff", fontFamily: "'Malgun Gothic', sans-serif" }}>
       <ThreeCanvas width={1280} height={720} shadows="percentage" gl={{ preserveDrawingBuffer: true, antialias: true }}>
