@@ -16,7 +16,7 @@ export function GlbBatter({ model, frame, arrive, ball, uniform }: {
   model: GlbModel; frame: number;
   /** 공이 도착하는 프레임 */
   arrive: number;
-  /** 배트에 맞는 순간의 공 위치. z는 타자에서 홈플레이트 쪽으로 -다 */
+  /** 도착하는 순간 배트가 지나는 곳. 맞는 공이면 공의 위치, 헛스윙이면 missTarget이다. z는 타자에서 홈플레이트 쪽으로 -다 */
   ball: V;
   uniform: Uniform;
 }) {
