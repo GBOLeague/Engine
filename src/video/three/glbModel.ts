@@ -19,6 +19,9 @@ const FPS = 30;
 /** 배트가 홈플레이트를 가로지르는 동작 프레임. 손가락 뼈로 잰 배트 방향이 플레이트를 향하는 때다 */
 export const CONTACT_FRAME = 43;
 const FIRST_FRAME = 1;
+/** 스윙 뒤 느려지기 시작하는 프레임과 멈추는 프레임. 원본은 그 뒤 홈플레이트로 걸어 들어간다 */
+const SETTLE_FROM = 76;
+const SETTLE_AT = 92;
 /** 투수가 공을 놓는 동작 프레임. 손이 머리 앞으로 나와 내려가기 시작하는 때다 */
 export const RELEASE_FRAME = 61;
 /** 달리기 한 주기(두 걸음)의 동작 프레임 수. 처음과 끝 자세가 같다 */
@@ -53,6 +56,10 @@ const TILT_MAX = 0.25;
 const STAND_SHARE = 0.6;
 /** 팔이 모자랄 때 상체를 기울이는 한도(라디안) */
 const LEAN_MAX = 0.75;
+/** 헛스윙에서 배트가 공의 위나 아래로 비켜 가는 거리(m) */
+const MISS_GAP = 0.24;
+/** 헛스윙 때 배트가 따라가는 좌우 한도(m). 크게 빠진 공까지 몸을 옮기지 않는다 */
+const CHASE_MAX = 0.35;
 const boneName = (name: string) => `mixamorig${name}`;
 
 /** 필요한 동작·재질·뼈가 없으면 무엇이 없는지 알린다 */
@@ -80,9 +87,12 @@ export async function loadGlbModel(file: File): Promise<GlbModel> {
 /** 동작 시각(초)을 동작 안으로 제한한다. 끝에 닿으면 재생이 멈춘 상태가 되어 되감을 수 없으므로 조금 앞에서 멈춘다 */
 const within = (time: number, duration: number) => Math.min(duration - 0.001, Math.max(FIRST_FRAME / FPS, time));
 
-/** 장면 프레임을 동작 시각(초)으로 바꾼다. 공이 도착하는 `arrive`에 배트가 맞는다 */
+/** 장면 프레임을 동작 시각(초)으로 바꾼다. 공이 도착하는 `arrive`에 배트가 지나고, 스윙 뒤에는 선 자세로 천천히 멈춘다 */
 export function swingTime(frame: number, arrive: number, duration: number): number {
-  return within((CONTACT_FRAME + frame - arrive) / FPS, duration);
+  const at = CONTACT_FRAME + frame - arrive;
+  const room = SETTLE_AT - SETTLE_FROM;
+  const settled = at <= SETTLE_FROM ? at : SETTLE_FROM + room * (1 - Math.exp((SETTLE_FROM - at) / room));
+  return within(settled / FPS, duration);
 }
 
 /** 장면의 `release` 프레임에 공을 놓는다. 동작이 끝나면 마지막 자세로 선다 */
@@ -102,6 +112,16 @@ export function aimWeight(motionFrame: number): number {
     : (AIM_TO - motionFrame) / (AIM_TO - CONTACT_FRAME);
   const c = Math.min(1, Math.max(0, t));
   return c * c * (3 - 2 * c);
+}
+
+/**
+ * 헛스윙 때 배트가 지나갈 곳(타석 기준, 미터). 낮은 공은 위로, 높은 공은 아래로 비켜 휘두른다.
+ * 공의 위치는 기록값이라 옮기지 않는다.
+ */
+export function missTarget([x, y, z]: [number, number, number], plateZ: number): [number, number, number] {
+  const side = Math.min(CHASE_MAX, Math.max(-CHASE_MAX, z - plateZ));
+  const height = y < 0.9 ? Math.max(0.55, y + MISS_GAP) : Math.min(1.1, y - MISS_GAP);
+  return [x, height, plateZ + side];
 }
 
 /** 타격 순간의 보정(모델 좌표). 두 손과 배트를 손잡이 끝을 중심으로 돌린 뒤 옮긴다 */

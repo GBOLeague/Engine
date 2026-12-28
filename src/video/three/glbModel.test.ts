@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   AnimationClip, Bone, BufferGeometry, Group, MeshStandardMaterial, Quaternion, QuaternionKeyframeTrack, Skeleton, SkinnedMesh, Vector3,
 } from "three";
-import { aimWeight, checkModel, CONTACT_FRAME, MODEL_SCALE, PitchRig, pitchTime, RELEASE_FRAME, RUN_SPEED, RunRig, runTime, swingTime, SwingRig } from "./glbModel.ts";
+import { aimWeight, checkModel, CONTACT_FRAME, missTarget, MODEL_SCALE, PitchRig, pitchTime, RELEASE_FRAME, RUN_SPEED, RunRig, runTime, swingTime, SwingRig } from "./glbModel.ts";
 
 const ARRIVE = 78;
 
@@ -44,8 +44,12 @@ test("GLB 스윙: 공이 도착하는 프레임에 타격 자세가 되고, 동�
   const duration = 118 / 30;
   assert.ok(Math.abs(swingTime(ARRIVE, ARRIVE, duration) - CONTACT_FRAME / 30) < 1e-9);
   assert.equal(swingTime(0, ARRIVE, duration), 1 / 30);
-  assert.ok(swingTime(10_000, ARRIVE, duration) < duration);
-  for (let f = 1; f < 300; f++) assert.ok(swingTime(f, ARRIVE, duration) >= swingTime(f - 1, ARRIVE, duration));
+  // 스윙 뒤에는 갑자기 멈추지 않고 느려지며, 홈플레이트로 걷기 전에 선다
+  assert.ok(swingTime(10_000, ARRIVE, duration) <= 92 / 30 + 1e-9);
+  for (let f = 1; f < 300; f++) {
+    const step = swingTime(f, ARRIVE, duration) - swingTime(f - 1, ARRIVE, duration);
+    assert.ok(step >= 0 && step <= 1 / 30 + 1e-9);
+  }
 });
 
 test("GLB 검사: 필요한 동작·재질이 없으면 이름을 알려 준다", () => {
@@ -128,4 +132,14 @@ test("타자만 든 이전 GLB도 열리고, 없는 동작은 비어 있다", ()
   assert.equal(model.pitch, undefined);
   assert.throws(() => new PitchRig(model), /투구 동작/);
   assert.throws(() => new RunRig(model), /달리기 동작/);
+});
+
+test("GLB 헛스윙: 기록되는 모든 투구 높이에서 배트가 공을 비켜 가고, 크게 빠진 공은 끝까지 따라가지 않는다", () => {
+  const plate = -0.85;
+  for (let y = 0.1; y <= 1.4; y += 0.02) for (const x of [-0.5, 0, 0.5]) {
+    const [, height, z] = missTarget([-0.1, y, plate - x], plate);
+    assert.ok(Math.abs(height - y) >= 0.24 - 1e-9, `높이 ${y}`);
+    assert.ok(height >= 0.55 && height <= 1.14 + 1e-9);
+    assert.ok(Math.abs(z - plate) <= 0.35 + 1e-9);
+  }
 });
