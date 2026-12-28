@@ -2,7 +2,7 @@
 
 import { interpolate } from "remotion";
 import { Vector3 } from "three";
-import { ARRIVE, LANDING, RELEASE, RUN_CUT } from "./scenes.ts";
+import { ARRIVE, CONTACT_CUT, LANDING, RELEASE, RUN_CUT } from "./scenes.ts";
 
 export interface Shot {
   position: Vector3;
@@ -63,7 +63,19 @@ function walk(input: ShotInput): Shot {
 /** 근접 컷이 끝나는 프레임. 투수의 동작이 커지기 전에 넘어간다 */
 export const INTRO = 38;
 
-/** 홈런: 타자 근접 → 투구 → 타구 추적 → 담장 너머 → 1루로 뛰는 주자 */
+/** 타격 순간: 홈플레이트 건너편 앞쪽에서 타자를 가까이 잡고 천천히 돈다 */
+function contact({ frame, batSide, ball }: ShotInput): Shot {
+  const t = ease(frame, CONTACT_CUT.from, CONTACT_CUT.to);
+  const hit = ball(ARRIVE);
+  return {
+    // 포수가 화면 밖에 놓이게 타자보다 투수 쪽을 겨눈다
+    position: new Vector3(batSide * 2.3, 1.1, -2.7).lerp(new Vector3(batSide * 2.9, 1.25, -2), t),
+    target: new Vector3(-batSide * 0.6, 0.6 + hit.y * 0.45, -0.75),
+    fov: 27 - 2 * t,
+  };
+}
+
+/** 홈런: 타자 근접 → 투구 → 타격 → 타구 추적 → 담장 너머 → 1루로 뛰는 주자 */
 function homeRun(input: ShotInput): Shot {
   const { frame, batSide } = input;
   const ball = input.ball(frame);
@@ -78,14 +90,15 @@ function homeRun(input: ShotInput): Shot {
       fov: 24,
     };
   }
-  if (frame < ARRIVE + 8) return pitch(input);
+  if (frame < CONTACT_CUT.from) return pitch(input);
+  if (frame < CONTACT_CUT.to) return contact(input);
   if (frame < LANDING - 20) {
-    const t = ease(frame, ARRIVE + 8, ARRIVE + 40);
+    const t = ease(frame, CONTACT_CUT.to, ARRIVE + 44);
     const base = pitch(input);
     return {
       position: base.position.lerp(new Vector3(ball.x * 0.25, 5 + ball.y * 0.45, 9 + ball.z * 0.35), t),
-      // 공보다 아래를 겨눠 구장이 함께 보이게 한다
-      target: base.target.lerp(new Vector3(ball.x, ball.y * 0.65, ball.z), t),
+      // 공보다 아래를 겨눠 구장이 함께 보이게 한다. 타구를 놓치지 않게 시선은 먼저 돌린다
+      target: base.target.lerp(new Vector3(ball.x, ball.y * 0.65, ball.z), ease(frame, CONTACT_CUT.to - 8, CONTACT_CUT.to + 8)),
       fov: 34 + 6 * t,
     };
   }

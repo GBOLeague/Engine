@@ -1,10 +1,10 @@
 // 3D 화면 위에 얹는 글자. 모두 기록값이다.
 
 import type { CSSProperties } from "react";
-import { interpolate, useCurrentFrame } from "remotion";
+import { interpolate } from "remotion";
 import { PLATE_HALF_WIDTH_CM, ZONE_BOTTOM_CM, ZONE_TOP_CM } from "../../engine/pitching.ts";
 import type { Clip } from "./clip.ts";
-import { ARRIVE, LANDING } from "./scenes.ts";
+import { ARRIVE, CONTACT_CUT, LANDING, useActionFrame } from "./scenes.ts";
 
 const clamp = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
 const panel: CSSProperties = { position: "absolute", backgroundColor: "rgba(15, 23, 42, 0.85)", borderRadius: 12, padding: "12px 24px" };
@@ -46,12 +46,14 @@ function ZoneMap({ clip }: { clip: Clip }) {
 }
 
 export function Overlay({ clip }: { clip: Clip }) {
-  const frame = useCurrentFrame();
+  const frame = useActionFrame(clip.kind);
   const show = (from: number) => interpolate(frame, [from, from + 6], [0, 1], clamp);
   const big = call(clip);
   const count = frame >= ARRIVE + 10 ? clip.after : clip.before;
   const scored = frame >= (clip.kind === "HOME_RUN" ? LANDING : ARRIVE + 40);
   const score = scored ? clip.score.after : clip.score.before;
+  // 홈런은 타격 근접 컷을 가리지 않게 컷이 끝난 뒤에 투구 위치를 보여 준다
+  const zoneFrom = clip.kind === "HOME_RUN" ? CONTACT_CUT.to : ARRIVE + 2;
 
   return (
     <>
@@ -65,8 +67,8 @@ export function Overlay({ clip }: { clip: Clip }) {
         <div style={{ fontSize: 34, fontWeight: 700 }}>{clip.batter.name}</div>
         <div style={{ fontSize: 24, color: "#cbd5e1" }}>투수 {clip.pitcher.name}</div>
       </div>
-      {frame >= ARRIVE + 2 && (clip.kind !== "HOME_RUN" || frame < ARRIVE + 50) && (
-        <div style={{ ...panel, right: 32, bottom: 32, textAlign: "center", opacity: show(ARRIVE + 2) }}>
+      {frame >= zoneFrom && (clip.kind !== "HOME_RUN" || frame < ARRIVE + 50) && (
+        <div style={{ ...panel, right: 32, bottom: 32, textAlign: "center", opacity: show(zoneFrom) }}>
           <ZoneMap clip={clip} />
           <div style={{ fontSize: 28, fontWeight: 700 }}>{clip.pitch.speedKmh}km/h {clip.pitch.name}</div>
         </div>

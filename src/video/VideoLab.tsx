@@ -20,7 +20,7 @@ import { loadGlbModel } from "./three/glbModel.ts";
 import type { GlbModel } from "./three/glbModel.ts";
 import { loadGround } from "./three/ground.ts";
 import type { Ground } from "./three/ground.ts";
-import { DURATION } from "./three/scenes.ts";
+import { videoFrames } from "./three/scenes.ts";
 import { deleteVideo, loadVideos, saveVideo } from "./videoStore.ts";
 import type { StoredVideo } from "./videoStore.ts";
 
@@ -82,7 +82,7 @@ export default function VideoLab() {
   // 무엇을 렌더링할지. 미리보기와 렌더러가 같은 값을 쓴다
   const video = useMemo(() => {
     if (kind === "sample") return story ? { component: SampleVideo, props: { story }, frames: DURATION_IN_FRAMES } : null;
-    return clip ? { component: renderGlb ? GlbScene : ShapeScene, props: { clip }, frames: DURATION[clip.kind] } : null;
+    return clip ? { component: renderGlb ? GlbScene : ShapeScene, props: { clip }, frames: videoFrames(clip.kind) } : null;
   }, [kind, story, clip, renderGlb, GlbScene, ShapeScene]) as { component: ComponentType<Record<string, unknown>>; props: Record<string, unknown>; frames: number } | null;
   // 임시 저장 키. 같은 경기라도 종류가 다르면 따로 둔다
   const storeKey = kind === "sample" ? selected : `${selected}-${kind.toLowerCase()}${renderGlb ? "-glb" : ""}`;
@@ -232,7 +232,7 @@ export default function VideoLab() {
           </select>
           <select aria-label="영상 종류" value={kind} disabled={rendering} onChange={(e) => { setKind(e.target.value as "sample" | ClipKind); setMeasure(""); setMessage(""); }} className="rounded border border-neutral-300 bg-white px-2 py-2">
             <option value="sample">2D 샘플 (60초)</option>
-            {clips.map((c) => <option key={c.kind} value={c.kind}>3D {CLIP_NAME[c.kind]} ({DURATION[c.kind] / 30}초)</option>)}
+            {clips.map((c) => <option key={c.kind} value={c.kind}>3D {CLIP_NAME[c.kind]} ({Math.round(videoFrames(c.kind) / 30)}초)</option>)}
           </select>
           <button onClick={render} disabled={!video || rendering} className="rounded bg-neutral-900 px-4 py-2 text-white disabled:opacity-50">렌더링</button>
           {rendering && (
