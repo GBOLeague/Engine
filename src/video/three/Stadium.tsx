@@ -1,9 +1,8 @@
 // 구장. 크기와 모양은 기록에 없으므로 일반적인 야구장으로 그린다.
 // 좌표: 홈플레이트가 원점, 중견수 방향이 -z, 포수 시점 오른쪽이 +x (단위 미터).
 
-import { createContext, memo, useContext, useLayoutEffect, useMemo, useRef } from "react";
-import { random } from "remotion";
-import { CircleGeometry, Color, CylinderGeometry, DoubleSide, InstancedMesh, Object3D, PlaneGeometry } from "three";
+import { createContext, memo, useContext, useLayoutEffect, useMemo } from "react";
+import { CircleGeometry, Color, CylinderGeometry, PlaneGeometry } from "three";
 import type { BufferGeometry } from "three";
 import { MEAN, TILE_M, tileUv } from "./ground.ts";
 import type { Ground, Surface } from "./ground.ts";
@@ -18,67 +17,11 @@ export const polar = (deg: number, r: number, y = 0): [number, number, number] =
 
 const SEGMENTS = Array.from({ length: 36 }, (_, i) => -63 + i * 3.6);
 const ROWS = 8;
-const SEATS = 240;
-const CROWD_COLORS = ["#e5e7eb", "#f87171", "#60a5fa", "#fbbf24", "#34d399", "#c084fc", "#475569"];
-
-function Crowd({ scale }: { scale: number }) {
-  const ref = useRef<InstancedMesh>(null);
-  useLayoutEffect(() => {
-    const mesh = ref.current!;
-    const dummy = new Object3D();
-    const color = new Color();
-    for (let row = 0; row < ROWS; row++) {
-      for (let i = 0; i < SEATS; i++) {
-        const n = row * SEATS + i;
-        const deg = -63 + (i / SEATS) * 126 + random(`seat-${n}`) * 0.3;
-        dummy.position.set(...polar(deg, fenceRadius(deg, scale) + 4 + row * 2.2, 4.3 + row * 1.25));
-        dummy.updateMatrix();
-        mesh.setMatrixAt(n, dummy.matrix);
-        mesh.setColorAt(n, color.set(CROWD_COLORS[Math.floor(random(`shirt-${n}`) * CROWD_COLORS.length)]));
-      }
-    }
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-  }, [scale]);
-  return (
-    <instancedMesh ref={ref} args={[undefined, undefined, ROWS * SEATS]} frustumCulled={false}>
-      <boxGeometry args={[0.55, 0.8, 0.55]} />
-      <meshLambertMaterial />
-    </instancedMesh>
-  );
-}
 
 const BACK_ROWS = 9;
-const BACK_SEATS = 130;
 
-/** 홈플레이트 뒤 관중석. 타자를 앞에서 잡는 컷의 배경이 된다 */
+/** 홈플레이트 뒤 담장과 관중석 단. 타자를 앞에서 잡는 컷의 배경이 된다 */
 function Backstop() {
-  const bodies = useRef<InstancedMesh>(null), heads = useRef<InstancedMesh>(null);
-  useLayoutEffect(() => {
-    const dummy = new Object3D();
-    const color = new Color();
-    const skins = ["#e0b08c", "#c68a63", "#a86f4f"];
-    for (let row = 0; row < BACK_ROWS; row++) {
-      for (let i = 0; i < BACK_SEATS; i++) {
-        const n = row * BACK_SEATS + i;
-        const x = (i - BACK_SEATS / 2) * 0.68 + random(`back-x-${n}`) * 0.18;
-        const y = 2.9 + row * 0.82 + random(`back-y-${n}`) * 0.1;
-        const z = 14.6 + row * 1.15;
-        dummy.position.set(x, y, z);
-        dummy.updateMatrix();
-        bodies.current!.setMatrixAt(n, dummy.matrix);
-        bodies.current!.setColorAt(n, color.set(CROWD_COLORS[Math.floor(random(`back-shirt-${n}`) * CROWD_COLORS.length)]).multiplyScalar(0.7));
-        dummy.position.set(x, y + 0.48, z);
-        dummy.updateMatrix();
-        heads.current!.setMatrixAt(n, dummy.matrix);
-        heads.current!.setColorAt(n, color.set(skins[Math.floor(random(`back-skin-${n}`) * skins.length)]).multiplyScalar(0.8));
-      }
-    }
-    for (const mesh of [bodies.current!, heads.current!]) {
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    }
-  }, []);
   return (
     <group>
       {/* 낮은 담장과 광고판(글자 없는 색 판) */}
@@ -98,14 +41,32 @@ function Backstop() {
           <meshLambertMaterial color={row % 2 ? "#27313f" : "#323e50"} />
         </mesh>
       ))}
-      <instancedMesh ref={bodies} args={[undefined, undefined, BACK_ROWS * BACK_SEATS]} frustumCulled={false}>
-        <capsuleGeometry args={[0.22, 0.32, 3, 10]} />
-        <meshLambertMaterial />
-      </instancedMesh>
-      <instancedMesh ref={heads} args={[undefined, undefined, BACK_ROWS * BACK_SEATS]} frustumCulled={false}>
-        <sphereGeometry args={[0.14, 10, 8]} />
-        <meshLambertMaterial />
-      </instancedMesh>
+    </group>
+  );
+}
+
+/** 조명탑의 [방향(도), 거리(m)] */
+const TOWERS: Array<[number, number]> = [[-44, 132], [-18, 148], [18, 148], [44, 132], [-132, 52], [132, 52]];
+const LAMPS = Array.from({ length: 18 }, (_, i) => [(i % 6 - 2.5) * 1.5, (Math.floor(i / 6) - 1) * 1.3]);
+
+/** 낮 경기라 등은 켜진 것처럼 밝게만 그린다. 그라운드를 향해 선다 */
+function LightTower({ position: [x, , z] }: { position: [number, number, number] }) {
+  return (
+    <group position={[x, 0, z]} rotation={[0, Math.atan2(-x, -z), 0]}>
+      <mesh position={[0, 20, -0.6]}>
+        <cylinderGeometry args={[0.35, 0.7, 40, 8]} />
+        <meshLambertMaterial color="#8b97a8" />
+      </mesh>
+      <mesh position={[0, 41, 0]}>
+        <boxGeometry args={[10, 4.4, 0.6]} />
+        <meshLambertMaterial color="#475569" />
+      </mesh>
+      {LAMPS.map(([u, v]) => (
+        <mesh key={`${u},${v}`} position={[u, 41 + v, 0.35]}>
+          <circleGeometry args={[0.52, 10]} />
+          <meshBasicMaterial color="#fffbe6" />
+        </mesh>
+      ))}
     </group>
   );
 }
@@ -218,12 +179,8 @@ export const Stadium = memo(function Stadium({ scale, ground }: { scale: number;
           </group>
         );
       })}
-      <Crowd scale={scale} />
       <Backstop />
-      <mesh position={[0, 24, -fenceRadius(0, scale) - 26]}>
-        <boxGeometry args={[34, 13, 1]} />
-        <meshLambertMaterial color="#0f172a" side={DoubleSide} />
-      </mesh>
+      {TOWERS.map(([x, z]) => <LightTower key={`${x},${z}`} position={polar(x, z)} />)}
     </group></GroundContext.Provider>
   );
 });
