@@ -15,8 +15,8 @@ import { DURATION_IN_FRAMES, FPS, HEIGHT, SampleVideo, WIDTH } from "./SampleVid
 import { buildSampleStory } from "./story.ts";
 import { buildClips, CLIP_NAME } from "./three/clip.ts";
 import type { Clip, ClipKind } from "./three/clip.ts";
-import { ClipScene, GLB_BATTER } from "./three/ClipScene.tsx";
-import { loadGlbModel } from "./three/glbModel.ts";
+import { ClipScene } from "./three/ClipScene.tsx";
+import { hasBatterMotion, loadGlbModel, missingMotions } from "./three/glbModel.ts";
 import type { GlbModel } from "./three/glbModel.ts";
 import { loadGround } from "./three/ground.ts";
 import type { Ground } from "./three/ground.ts";
@@ -75,8 +75,8 @@ export default function VideoLab() {
     if (!glb) return null;
     return function GlbClipScene({ clip }: { clip: Clip }) { return <ClipScene clip={clip} glb={glb} ground={ground} />; };
   }, [glb, ground]);
-  /** 투수는 모든 3D 장면에, 타자는 GLB_BATTER 장면에 외부 모델을 쓴다 */
-  const comparing = kind !== "sample" && !!GlbScene && (GLB_BATTER.has(kind) || !!glb?.pitch);
+  /** 파일에 든 동작으로 그릴 수 있는 선수가 있는 장면만 비교한다 */
+  const comparing = kind !== "sample" && !!GlbScene && !!glb && (hasBatterMotion(glb, kind) || !!glb.pitch);
   const renderGlb = comparing && useGlb;
 
   // 무엇을 렌더링할지. 미리보기와 렌더러가 같은 값을 쓴다
@@ -259,7 +259,7 @@ export default function VideoLab() {
               <option value="glb">GLB 선수 렌더링</option>
             </select>
           )}
-          <span className="text-neutral-500">파일은 이 브라우저에만 저장하고 서버로 보내지 않습니다. 투수는 모든 3D 장면에, 타자는 헛스윙·파울·홈런에 씁니다.{glb && (!glb.pitch || !glb.run) && " 저장된 파일에 투구나 달리기 동작이 없어 그 부분은 도형 선수로 그립니다."}</span>
+          <span className="text-neutral-500">파일은 이 브라우저에만 저장하고 서버로 보내지 않습니다. 투수와 타자에 씁니다.{glb && missingMotions(glb).length > 0 && ` 저장된 파일에 ${missingMotions(glb).join("·")} 동작이 없어 그 동작이 필요한 부분은 도형 선수로 그립니다.`}</span>
         </div>
       )}
       {game.error && <p role="alert" className="text-sm text-red-700">{game.error}</p>}

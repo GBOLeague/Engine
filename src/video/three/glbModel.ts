@@ -3,6 +3,7 @@
 
 import { AnimationMixer, Matrix4, Mesh, Object3D, Quaternion, SkinnedMesh, Vector3 } from "three";
 import type { AnimationClip } from "three";
+import type { ClipKind } from "./clip.ts";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { clone } from "three/examples/jsm/utils/SkeletonUtils.js";
 
@@ -10,9 +11,31 @@ export interface GlbModel {
   fileName: string;
   scene: Object3D;
   swing: AnimationClip;
-  /** 투구와 달리기는 없을 수 있다(타자만 든 이전 파일). 없으면 도형 선수를 쓴다 */
+  /** 아래 동작은 없을 수 있다(이전 파일). 없으면 그 동작이 필요한 장면은 도형 선수를 쓴다 */
   pitch?: AnimationClip;
   run?: AnimationClip;
+  /** 타석 대기. 첫 자세가 스윙의 첫 자세와 같다 */
+  idle?: AnimationClip;
+  /** 삼진 뒤 낙담 */
+  dejected?: AnimationClip;
+  /** 제자리 걷기 */
+  walk?: AnimationClip;
+}
+
+const OPTIONAL = { pitch: "투구", run: "달리기", idle: "대기", dejected: "삼진 뒤", walk: "걷기" } as const;
+
+/** 파일에 없는 동작의 이름 */
+export const missingMotions = (model: GlbModel): string[] =>
+  (Object.keys(OPTIONAL) as Array<keyof typeof OPTIONAL>).filter((k) => !model[k]).map((k) => OPTIONAL[k]);
+
+/** 이 장면의 타자를 외부 모델로 그릴 수 있는지 */
+export function hasBatterMotion(model: GlbModel, kind: ClipKind): boolean {
+  switch (kind) {
+    case "SWING_MISS": case "FOUL": case "HOME_RUN": return true;
+    case "BALL": case "CALLED_STRIKE": return !!model.idle;
+    case "STRIKEOUT": return !!model.idle && !!model.dejected;
+    case "WALK": return !!model.idle && !!model.walk;
+  }
 }
 
 const FPS = 30;
@@ -26,12 +49,19 @@ const SETTLE_AT = 92;
 export const RELEASE_FRAME = 61;
 /** 달리기 한 주기(두 걸음)의 동작 프레임 수. 처음과 끝 자세가 같다 */
 const RUN_CYCLE = 25;
+/** 대기와 걷기 한 주기의 동작 프레임 수. 처음과 끝 자세가 같다 */
+const IDLE_CYCLE = 45;
+const WALK_CYCLE = 31;
+/** 다른 동작으로 넘어가며 섞는 프레임 수 */
+export const BLEND = 20;
 /** 원본보다 빠르게 재생하는 비율 */
 const RUN_RATE = 1.3;
 /** 지금 타자와 비슷한 키가 되게 키운다 (원본은 모자를 빼고 약 1.68m) */
 export const MODEL_SCALE = 1.07;
 /** 발이 땅에서 미끄러지지 않는 이동 속도(m/초). 디딘 발이 원본에서 초당 2.25m 뒤로 간다 */
 export const RUN_SPEED = 2.25 * MODEL_SCALE * RUN_RATE;
+/** 걷는 속도(m/초). 원본이 31프레임에 1.585m 나아간다 */
+export const WALK_SPEED = (1.585 / WALK_CYCLE) * FPS * MODEL_SCALE;
 /** 배트 길이(m, 모델 좌표)와 왼손이 잡는 위치 */
 const BAT_LENGTH = 0.79;
 const GRIP = 0.075;
@@ -76,7 +106,7 @@ export function checkModel(fileName: string, scene: Object3D, animations: Animat
     ...[...BONES, ...(pitch ? PITCH_BONES : [])].filter((b) => !scene.getObjectByName(boneName(b))).map((b) => `뼈 ${b}`),
   ];
   if (!swing || missing.length) throw new Error(`선수 GLB에 필요한 항목이 없습니다: ${missing.join(", ")}`);
-  return { fileName, scene, swing, pitch, run };
+  return { fileName, scene, swing, pitch, run, idle: clip("idle"), dejected: clip("dejected"), walk: clip("walk") };
 }
 
 export async function loadGlbModel(file: File): Promise<GlbModel> {
@@ -103,6 +133,21 @@ export function pitchTime(frame: number, release: number, duration: number): num
 /** 달리기 시작부터 지난 프레임을 되풀이되는 동작 시각(초)으로 바꾼다 */
 export function runTime(elapsed: number): number {
   return (FIRST_FRAME + ((Math.max(0, elapsed) * RUN_RATE) % RUN_CYCLE)) / FPS;
+}
+
+/** 되풀이되는 동작의 시각(초). `elapsed`가 0이면 첫 자세이고 음수도 된다 */
+const looped = (elapsed: number, cycle: number) => (FIRST_FRAME + ((elapsed % cycle) + cycle) % cycle) / FPS;
+
+/** 다른 동작으로 넘어간 정도(0~1) */
+export function blendWeight(elapsed: number): number {
+  const c = Math.min(1, Math.max(0, elapsed / BLEND));
+  return c * c * (3 - 2 * c);
+}
+
+/** 걷기 시작부터 지난 프레임에 나아간 거리(m). 섞는 동안 천천히 빨라진다 */
+export function walkDistance(elapsed: number): number {
+  const e = Math.max(0, elapsed);
+  return (WALK_SPEED / FPS) * (e < BLEND ? (e * e) / (2 * BLEND) : e - BLEND / 2);
 }
 
 /** 동작 프레임별 팔 보정의 세기(0~1). 타격 순간에만 1이고 앞뒤로 부드럽게 사라진다 */
@@ -139,12 +184,26 @@ export interface SwingPose {
   head: Matrix4;
 }
 
+/** 스윙 말고 타자가 하는 일 */
+export interface BatterPlan {
+  /** 휘두르지 않고 지켜본다 */
+  take?: boolean;
+  /** 낙담하기 시작하는 프레임 */
+  dejectedFrom?: number;
+  /** 걷기 시작하는 프레임 */
+  walkFrom?: number;
+}
+
+type Layer = [clip: AnimationClip, time: number, weight: number];
+
 /** 장면마다 따로 움직이는 복사본. 도형은 원본과 함께 쓴다 */
 export class BodyRig {
   readonly root: Object3D;
   readonly meshes: SkinnedMesh[] = [];
   protected readonly bones: Record<string, Object3D>;
   protected readonly duration: number;
+  private readonly clip: AnimationClip;
+  private readonly used = new Set<AnimationClip>();
   private readonly mixer: AnimationMixer;
   private readonly headInverse: Matrix4;
 
@@ -158,13 +217,24 @@ export class BodyRig {
     const { skeleton } = this.meshes[0];
     this.headInverse = skeleton.boneInverses[skeleton.bones.findIndex((b) => b === this.bones.Head)];
     this.mixer = new AnimationMixer(this.root);
-    this.mixer.clipAction(clip).play();
+    this.clip = clip;
     this.duration = clip.duration;
   }
 
-  protected play(time: number) {
-    this.mixer.setTime(time);
+  /** 동작을 무게대로 섞은 자세로 바꾼다. 무게의 합은 1이다 */
+  protected blend(layers: Layer[]) {
+    for (const [clip] of layers) this.used.add(clip);
+    for (const clip of this.used) {
+      const layer = layers.find(([c]) => c === clip);
+      const action = this.mixer.clipAction(clip).play().setEffectiveWeight(layer?.[2] ?? 0);
+      if (layer) action.time = layer[1];
+    }
+    this.mixer.update(0);
     this.root.updateMatrixWorld(true);
+  }
+
+  protected play(time: number) {
+    this.blend([[this.clip, time, 1]]);
   }
 
   protected at(bone: string): Vector3 {
@@ -218,20 +288,52 @@ export class RunRig extends BodyRig {
 }
 
 export class SwingRig extends BodyRig {
-  /** 보정하기 전 관절의 회전. mixer는 값이 그대로면 다시 쓰지 않으므로 직접 되돌린다 */
-  private readonly unaimed = new Map<Object3D, Quaternion>();
+  /** 직접 바꾸기 전 관절의 회전. mixer는 값이 그대로면 다시 쓰지 않으므로 직접 되돌린다 */
+  private readonly before = new Map<Object3D, Quaternion>();
+  /** 배트를 쥔 왼손 손가락의 회전. 배트가 없는 동작에서도 손을 쥐게 한다 */
+  private readonly grip = new Map<Object3D, Quaternion>();
+
+  private readonly model: GlbModel;
 
   constructor(model: GlbModel) {
     super(model, model.swing);
+    this.model = model;
+    this.play(FIRST_FRAME / FPS);
+    const { LeftHand } = this.bones;
+    LeftHand.traverse((o) => { if (o !== LeftHand) this.grip.set(o, o.quaternion.clone()); });
+  }
+
+  /** 지금 프레임의 바탕 동작(대기나 스윙)과 그 위에 섞을 동작 */
+  private layers(frame: number, arrive: number, plan: BatterPlan): Layer[] {
+    const { swing, idle, dejected, walk } = this.model;
+    // 대기는 스윙이 시작되는 때에 첫 자세로 돌아오게 거꾸로 맞춘다
+    const started = CONTACT_FRAME + frame - arrive - FIRST_FRAME;
+    const base: Layer = idle && (plan.take || started < 0)
+      ? [idle, looped(started, IDLE_CYCLE), 1]
+      : [swing, swingTime(frame, arrive, this.duration), 1];
+    const over = (clip: AnimationClip, from: number, time: number): Layer[] => {
+      const weight = blendWeight(frame - from);
+      return [[base[0], base[1], 1 - weight], [clip, time, weight]];
+    };
+    if (dejected && plan.dejectedFrom !== undefined && frame > plan.dejectedFrom) {
+      return over(dejected, plan.dejectedFrom, within((FIRST_FRAME + frame - plan.dejectedFrom) / FPS, dejected.duration));
+    }
+    if (walk && plan.walkFrom !== undefined && frame > plan.walkFrom) {
+      return over(walk, plan.walkFrom, looped(frame - plan.walkFrom, WALK_CYCLE));
+    }
+    return [base];
   }
 
   /** 자세를 바꾸고 배트·머리 위치를 모델 좌표로 돌려준다. 같은 프레임이면 언제나 같은 값이다 */
-  pose(frame: number, arrive: number, aim?: Aim): SwingPose {
-    for (const [bone, q] of this.unaimed) bone.quaternion.copy(q);
-    const time = swingTime(frame, arrive, this.duration);
-    this.play(time);
-    for (const name of AIMED) this.unaimed.set(this.bones[name], this.bones[name].quaternion.clone());
-    const weight = aim ? aimWeight(time * FPS) : 0;
+  pose(frame: number, arrive: number, aim?: Aim, plan: BatterPlan = {}): SwingPose {
+    for (const [bone, q] of this.before) bone.quaternion.copy(q);
+    this.blend(this.layers(frame, arrive, plan));
+    for (const bone of [...AIMED.map((name) => this.bones[name]), ...this.grip.keys()]) this.before.set(bone, bone.quaternion.clone());
+    if (plan.dejectedFrom !== undefined || plan.walkFrom !== undefined) {
+      for (const [bone, q] of this.grip) bone.quaternion.copy(q);
+      this.bones.LeftHand.updateMatrixWorld(true);
+    }
+    const weight = aim && !plan.take ? aimWeight(swingTime(frame, arrive, this.duration) * FPS) : 0;
     if (aim && weight > 0) this.moveArms(aim, weight);
     return this.read();
   }
