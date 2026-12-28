@@ -1,7 +1,7 @@
 // 장면 = 선수 동작 + 공 경로 + 카메라. 기록(Clip)에서 장면 구성을 만든다.
 // 카메라는 이름만 고르며 실제 구도는 cameras.ts에 있다. 구도를 늘릴 때는 거기에 추가하고 여기서 고른다.
 
-import { interpolate } from "remotion";
+import { interpolate, useCurrentFrame } from "remotion";
 import { Vector3 } from "three";
 import type { CameraName } from "./cameras.ts";
 import type { Clip, ClipKind } from "./clip.ts";
@@ -11,6 +11,8 @@ import {
 } from "./motions.ts";
 import type { BatterPose } from "./motions.ts";
 import { BASE_M, fenceRadius, MOUND_M, polar } from "./Stadium.tsx";
+import { makeTimeline } from "./timing.ts";
+import type { Slow } from "./timing.ts";
 
 export const RELEASE = 60;
 /** 공이 홈플레이트에 닿는 프레임. 실제(약 0.45초)보다 조금 느리게 보여 준다 */
@@ -22,6 +24,33 @@ export const RUN_CUT = LANDING + 54;
 export const DURATION: Record<ClipKind, number> = {
   BALL: 150, CALLED_STRIKE: 150, SWING_MISS: 150, FOUL: 180, STRIKEOUT: 210, WALK: 210, HOME_RUN: 360,
 };
+
+/** 타격 컷(옆에서 잡는 느린 화면)의 시작과 끝 */
+export const CONTACT_CUT = { from: ARRIVE - 8, to: ARRIVE + 12 };
+
+/** 슬로모션: 홈런의 타격 순간과 담장을 넘는 순간 */
+const SLOW: Partial<Record<ClipKind, Slow[]>> = {
+  HOME_RUN: [
+    { from: CONTACT_CUT.from, full: ARRIVE - 3, until: ARRIVE + 5, to: CONTACT_CUT.to, speed: 0.22 },
+    { from: LANDING - 14, full: LANDING - 8, until: LANDING + 4, to: LANDING + 12, speed: 0.5 },
+  ],
+};
+
+const timelines = new Map<ClipKind, number[]>();
+function timeline(kind: ClipKind): number[] {
+  let made = timelines.get(kind);
+  if (!made) timelines.set(kind, made = makeTimeline(DURATION[kind], SLOW[kind]));
+  return made;
+}
+
+/** 영상 길이(프레임). 슬로모션만큼 DURATION보다 길다 */
+export const videoFrames = (kind: ClipKind) => timeline(kind).length;
+
+/** 지금 영상 프레임의 장면 시각. 장면 안에서는 useCurrentFrame 대신 이것을 쓴다 */
+export function useActionFrame(kind: ClipKind): number {
+  const line = timeline(kind);
+  return line[Math.min(line.length - 1, Math.max(0, useCurrentFrame()))];
+}
 
 const CAMERA: Record<ClipKind, CameraName> = {
   BALL: "pitch", CALLED_STRIKE: "pitch", SWING_MISS: "pitch", STRIKEOUT: "pitch", FOUL: "foul", WALK: "walk", HOME_RUN: "homeRun",

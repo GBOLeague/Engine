@@ -4,7 +4,7 @@
 import { useMemo } from "react";
 import { useThree } from "@react-three/fiber";
 import { ThreeCanvas } from "@remotion/three";
-import { AbsoluteFill, interpolate, useCurrentFrame } from "remotion";
+import { AbsoluteFill, interpolate } from "remotion";
 import { Vector3 } from "three";
 import type { PerspectiveCamera } from "three";
 import { Batter } from "./Batter.tsx";
@@ -21,7 +21,7 @@ import type { Ground } from "./ground.ts";
 import { Lights, Shadowed } from "./look.tsx";
 import { jogPose, READY, STAND } from "./motions.ts";
 import { Overlay } from "./Overlay.tsx";
-import { ARRIVE, buildScene, CATCHER_Z, LANDING, RELEASE } from "./scenes.ts";
+import { ARRIVE, buildScene, CATCHER_Z, LANDING, RELEASE, useActionFrame } from "./scenes.ts";
 import type { SceneSpec } from "./scenes.ts";
 import { fenceRadius, MOUND_M, polar, Stadium } from "./Stadium.tsx";
 
@@ -38,7 +38,7 @@ const clamp = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
 const FIELDERS: Array<[number, number]> = [[33, 31], [14, 38], [-14, 38], [-33, 31], [-29, 85], [0, 95], [29, 85]];
 
 function Camera({ clip, scene }: { clip: Clip; scene: SceneSpec }) {
-  const frame = useCurrentFrame();
+  const frame = useActionFrame(clip.kind);
   const camera = useThree((s) => s.camera) as PerspectiveCamera;
   const shot = CAMERAS[scene.camera]({ frame, batSide: clip.batter.hand === "R" ? 1 : -1, ball: scene.ball, runner: scene.runner });
   camera.position.copy(shot.position);
@@ -51,7 +51,7 @@ function Camera({ clip, scene }: { clip: Clip; scene: SceneSpec }) {
 }
 
 function Actors({ clip, scene, glb }: { clip: Clip; scene: SceneSpec; glb?: GlbModel }) {
-  const frame = useCurrentFrame();
+  const frame = useActionFrame(clip.kind);
   const offense = UNIFORM[clip.battingSide];
   const defense = UNIFORM[clip.battingSide === "away" ? "home" : "away"];
   const mirror = clip.pitcher.hand === "R" ? 1 : -1;
@@ -118,7 +118,7 @@ function Actors({ clip, scene, glb }: { clip: Clip; scene: SceneSpec; glb?: GlbM
 
       <mesh position={scene.ball(frame)}>
         {/* 멀어져도 보이도록 실제보다 크게 그린다 */}
-        <sphereGeometry args={[flying ? interpolate(frame, [ARRIVE, LANDING], [0.16, 0.75], clamp) : 0.065, 12, 10]} />
+        <sphereGeometry args={[flying ? interpolate(frame, [ARRIVE, ARRIVE + 10, ARRIVE + 24, LANDING], [0.065, 0.1, 0.35, 0.75], clamp) : 0.065, 12, 10]} />
         <meshBasicMaterial color="#ffffff" />
       </mesh>
       {clip.ball && frame > ARRIVE && frame < LANDING + 6 && Array.from({ length: 10 }, (_, i) => {
@@ -126,7 +126,7 @@ function Actors({ clip, scene, glb }: { clip: Clip; scene: SceneSpec; glb?: GlbM
         if (at <= ARRIVE) return null;
         return (
           <mesh key={i} position={scene.ball(at)}>
-            <sphereGeometry args={[(homeRun ? 0.4 : 0.06) * (1 - i / 11), 8, 6]} />
+            <sphereGeometry args={[(homeRun ? interpolate(at, [ARRIVE + 8, ARRIVE + 30], [0.04, 0.4], clamp) : 0.06) * (1 - i / 11), 8, 6]} />
             <meshBasicMaterial color="#fde047" transparent opacity={0.6 * (1 - i / 10)} />
           </mesh>
         );
