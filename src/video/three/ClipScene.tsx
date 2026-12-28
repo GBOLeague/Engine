@@ -9,13 +9,13 @@ import { Vector3 } from "three";
 import type { PerspectiveCamera } from "three";
 import { Batter } from "./Batter.tsx";
 import { CAMERAS, INTRO } from "./cameras.ts";
-import type { Clip } from "./clip.ts";
+import type { Clip, ClipKind } from "./clip.ts";
 import { Figure, poseAt } from "./Figure.tsx";
-import type { Uniform } from "./Figure.tsx";
+import type { Uniform, V } from "./Figure.tsx";
 import { GlbBatter, PLATE_Z } from "./GlbBatter.tsx";
 import { ballInHand, GlbPitcher } from "./GlbPitcher.tsx";
 import { GlbRunner } from "./GlbRunner.tsx";
-import { RUN_SPEED } from "./glbModel.ts";
+import { missTarget, RUN_SPEED } from "./glbModel.ts";
 import type { GlbModel } from "./glbModel.ts";
 import type { Ground } from "./ground.ts";
 import { Lights, Shadowed } from "./look.tsx";
@@ -29,6 +29,8 @@ const UNIFORM: Record<"away" | "home", Uniform> = {
   away: { shirt: "#2563eb", pants: "#cbd5e1", cap: "#1e3a8a" },
   home: { shirt: "#dc2626", pants: "#f8fafc", cap: "#7f1d1d" },
 };
+/** 외부 타자를 쓰는 장면. 나머지는 대기·걷기 동작이 없어 도형 타자다 */
+export const GLB_BATTER: ReadonlySet<ClipKind> = new Set<ClipKind>(["SWING_MISS", "FOUL", "HOME_RUN"]);
 /** 마운드 위에서 투수가 서는 높이 */
 const MOUND_Y = 0.2;
 const clamp = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
@@ -66,7 +68,9 @@ function Actors({ clip, scene, glb }: { clip: Clip; scene: SceneSpec; glb?: GlbM
   const direction = clip.ball?.directionDeg ?? 0;
   const chaser = !homeRun ? -1 : direction < -15 ? 4 : direction > 15 ? 6 : 5;
   const chase = interpolate(frame, [ARRIVE + 20, LANDING - 30], [0, 1], clamp);
-  const contact = scene.ball(ARRIVE);
+  // 기록된 투구 위치를 타석 그룹의 좌표로 바꾼다
+  const arrived = scene.ball(ARRIVE);
+  const pitched: V = [arrived.z + 0.1, arrived.y, PLATE_Z - batSide * arrived.x];
   const flying = homeRun && frame > ARRIVE;
 
   return (
@@ -93,9 +97,8 @@ function Actors({ clip, scene, glb }: { clip: Clip; scene: SceneSpec; glb?: GlbM
         <Shadowed><group scale={[batSide, 1, 1]}>
           {/* 타석: 홈플레이트를 보도록 90도 돌린다 */}
           <group position={[-0.85, 0, -0.1]} rotation={[0, -Math.PI / 2, 0]}>
-            {glb && homeRun ? (
-              // 기록된 투구 위치를 이 그룹 좌표로 바꿔 넘긴다
-              <GlbBatter model={glb} frame={frame} arrive={ARRIVE} ball={[contact.z + 0.1, contact.y, PLATE_Z - batSide * contact.x]} uniform={offense} />
+            {glb && GLB_BATTER.has(clip.kind) ? (
+              <GlbBatter model={glb} frame={frame} arrive={ARRIVE} ball={clip.kind === "SWING_MISS" ? missTarget(pitched, PLATE_Z) : pitched} uniform={offense} />
             ) : (
               <Batter pose={batter} uniform={offense} bat={batter} watch={watch} mood={mood} cell={homeRun && frame < INTRO ? 0.011 : undefined} blob={false} />
             )}
@@ -139,7 +142,7 @@ function Actors({ clip, scene, glb }: { clip: Clip; scene: SceneSpec; glb?: GlbM
   );
 }
 
-/** glb를 주면 투수와 홈런 타자에 외부 모델을 쓴다. 없는 동작은 도형 선수다. ground를 주면 바닥에 결을 입힌다 */
+/** glb를 주면 투수, 배트를 휘두르는 타자, 홈런 주자에 외부 모델을 쓴다. 없는 동작은 도형 선수다. ground를 주면 바닥에 결을 입힌다 */
 export function ClipScene({ clip, glb, ground }: { clip: Clip; glb?: GlbModel; ground?: Ground }) {
   const inHand = useMemo(() => {
     if (!glb?.pitch) return undefined;
