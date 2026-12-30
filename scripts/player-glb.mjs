@@ -1,5 +1,6 @@
 // 선수 GLB에 다른 GLB의 동작을 더한다. 골격(뼈 이름과 기본 자세)이 같아야 한다.
-// 사용법: node scripts/player-glb.mjs <몸.glb> <출력.glb> <동작.glb>...
+// 사용법: node scripts/player-glb.mjs <몸.glb> <출력.glb> [--in-place=동작이름] <동작.glb>...
+// --in-place: 앞으로 나아가는 동작(In Place를 끄고 받은 걷기 등)에서 이동만 뺀다. 이동은 장면이 한다.
 // 입력과 출력은 Mixamo 동작이 든 원본이므로 저장소 밖에 둔다(docs/video-pipeline.md §8.3).
 
 import { readFileSync, writeFileSync } from "node:fs";
@@ -23,7 +24,9 @@ function values({ json, bin }, index) {
 }
 
 const REST = { translation: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [1, 1, 1] };
-const [bodyPath, outPath, ...motions] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const inPlace = new Set(args.filter((a) => a.startsWith("--in-place=")).map((a) => a.slice(11)));
+const [bodyPath, outPath, ...motions] = args.filter((a) => !a.startsWith("--"));
 if (motions.length === 0) throw new Error("동작 GLB를 하나 이상 지정하세요.");
 const body = open(bodyPath);
 const chunks = [body.bin];
@@ -49,6 +52,12 @@ for (const path of motions) {
       const { path: property } = channel.target;
       const sampler = animation.samplers[channel.sampler];
       const output = values(from, sampler.output);
+      if (inPlace.has(animation.name) && property === "translation" && source.name.endsWith("Hips")) {
+        const last = output.length / 3 - 1;
+        const drift = [0, 1, 2].map((k) => output[last * 3 + k] - output[k]);
+        for (let i = 0; i <= last; i++) for (let k = 0; k < 3; k++) output[i * 3 + k] -= (drift[k] * i) / last;
+        console.log(animation.name, "뺀 이동", drift.map((d) => d.toFixed(3)).join(" / "));
+      }
       const rest = body.json.nodes[node][property] ?? REST[property];
       // 기본 자세 그대로인 값은 넣지 않아 파일을 줄인다
       if (property !== "rotation" && output.every((v, i) => Math.abs(v - rest[i % 3]) < 1e-4)) continue;

@@ -3,7 +3,11 @@ import assert from "node:assert/strict";
 import {
   AnimationClip, Bone, BufferGeometry, Group, MeshStandardMaterial, Quaternion, QuaternionKeyframeTrack, Skeleton, SkinnedMesh, Vector3,
 } from "three";
-import { aimWeight, checkModel, CONTACT_FRAME, missTarget, MODEL_SCALE, PitchRig, pitchTime, RELEASE_FRAME, RUN_SPEED, RunRig, runTime, swingTime, SwingRig } from "./glbModel.ts";
+import { CLIP_KINDS } from "./clip.ts";
+import {
+  aimWeight, BLEND, blendWeight, checkModel, CONTACT_FRAME, hasBatterMotion, missingMotions, missTarget, WALK_SPEED, walkDistance,
+  MODEL_SCALE, PitchRig, pitchTime, RELEASE_FRAME, RUN_SPEED, RunRig, runTime, swingTime, SwingRig,
+} from "./glbModel.ts";
 
 const ARRIVE = 78;
 
@@ -142,4 +146,53 @@ test("GLB 헛스윙: 기록되는 모든 투구 높이에서 배트가 공을 �
     assert.ok(height >= 0.55 && height <= 1.14 + 1e-9);
     assert.ok(Math.abs(z - plate) <= 0.35 + 1e-9);
   }
+});
+
+/** 왼팔이 시작 각도에서 끝 각도로 도는 간이 동작 */
+function armClip(name: string, frames: number, from: number, to: number) {
+  const q = (angle: number) => new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), angle).toArray();
+  return new AnimationClip(name, frames / 30, [new QuaternionKeyframeTrack("mixamorigLeftArm.quaternion", [0, frames / 30], [...q(from), ...q(to)])]);
+}
+
+test("GLB 타자 동작 전환: 갑자기 튀지 않고, 되감아도 같은 자세다", () => {
+  const model = checkModel("a.glb", fakeScene(ALL), [
+    armClip("swing", 118, 0, 1), armClip("idle", 46, 0, 0), armClip("dejected", 203, -1, -1.2), armClip("walk", 32, 1.2, 1.2),
+  ]);
+  const rig = new SwingRig(model);
+  const from = ARRIVE + 45;
+  for (const plan of [{ dejectedFrom: from }, { take: true, dejectedFrom: from }, { take: true, walkFrom: from }]) {
+    const angles = Array.from({ length: 210 }, (_, f) => {
+      rig.pose(f, ARRIVE, undefined, plan);
+      return rig.root.getObjectByName("mixamorigLeftArm")!.quaternion.clone();
+    });
+    for (let f = 1; f < angles.length; f++) assert.ok(angles[f].angleTo(angles[f - 1]) < 0.2, `프레임 ${f}`);
+    assert.ok(angles[200].angleTo(angles[0]) > 0.8); // 넘어간 동작이 실제로 보인다
+    for (const f of [200, 10, 130, 60]) {
+      rig.pose(f, ARRIVE, undefined, plan);
+      const again = rig.root.getObjectByName("mixamorigLeftArm")!.quaternion.toArray();
+      // 각도로 바꾸면 acos 오차가 커지므로 값을 비교한다
+      angles[f].toArray().forEach((v, i) => assert.ok(Math.abs(v - again[i]) < 1e-9));
+    }
+  }
+});
+
+test("GLB 걷기: 서서히 출발해 발에 맞는 속도로 걷는다", () => {
+  assert.equal(walkDistance(-5), 0);
+  assert.equal(blendWeight(0), 0);
+  assert.equal(blendWeight(BLEND), 1);
+  for (let f = 1; f < 100; f++) {
+    const step = walkDistance(f) - walkDistance(f - 1);
+    assert.ok(step > 0 && step <= WALK_SPEED / 30 + 1e-9);
+  }
+  assert.ok(Math.abs(walkDistance(60) - walkDistance(59) - WALK_SPEED / 30) < 1e-9);
+});
+
+test("GLB 타자는 파일에 필요한 동작이 있는 장면에만 쓴다", () => {
+  const clips = (names: string[]) => names.map((n) => new AnimationClip(n, 1, []));
+  const old = checkModel("batter.glb", fakeScene(ALL), clips(["swing"]));
+  assert.deepEqual(CLIP_KINDS.filter((k) => hasBatterMotion(old, k)), ["SWING_MISS", "FOUL", "HOME_RUN"]);
+  assert.deepEqual(missingMotions(old), ["투구", "달리기", "대기", "삼진 뒤", "걷기"]);
+  const all = checkModel("player.glb", fakeScene(ALL), clips(["swing", "pitch", "run", "idle", "dejected", "walk"]).slice(0));
+  assert.ok(CLIP_KINDS.every((k) => hasBatterMotion(all, k)));
+  assert.deepEqual(missingMotions(all), []);
 });
