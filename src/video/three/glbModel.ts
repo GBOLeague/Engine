@@ -20,9 +20,11 @@ export interface GlbModel {
   dejected?: AnimationClip;
   /** 제자리 걷기 */
   walk?: AnimationClip;
+  /** 포수. 앉아 기다리다가 일어나 받아 던지고 다시 앉는다 */
+  catch?: AnimationClip;
 }
 
-const OPTIONAL = { pitch: "투구", run: "달리기", idle: "대기", dejected: "삼진 뒤", walk: "걷기" } as const;
+const OPTIONAL = { pitch: "투구", run: "달리기", idle: "대기", dejected: "삼진 뒤", walk: "걷기", catch: "포수" } as const;
 
 /** 파일에 없는 동작의 이름 */
 export const missingMotions = (model: GlbModel): string[] =>
@@ -52,6 +54,10 @@ const RUN_CYCLE = 25;
 /** 대기와 걷기 한 주기의 동작 프레임 수. 처음과 끝 자세가 같다 */
 const IDLE_CYCLE = 45;
 const WALK_CYCLE = 31;
+/** 포수가 앉아 있는 구간: 다시 앉은 프레임부터, 끝과 처음이 이어져, 일어나기 전까지 */
+const CROUCH_FROM = 222;
+const CROUCH_LENGTH = 80;
+const CATCH_CYCLE = 275;
 /** 다른 동작으로 넘어가며 섞는 프레임 수 */
 export const BLEND = 20;
 /** 원본보다 빠르게 재생하는 비율 */
@@ -72,6 +78,13 @@ const MATERIALS = ["skin", "eyes", "hair", "shirt", "pants", "shoes", "cap"];
 const ARMS = [["LeftArm", "LeftForeArm", "LeftHand"], ["RightArm", "RightForeArm", "RightHand"]] as const;
 const BONES = ["Head", "LeftHandIndex1", "LeftHandPinky1", "LeftHandMiddle1", "LeftHandMiddle3", "Spine", ...ARMS.flat()];
 const PITCH_BONES = ["RightHandMiddle1", "RightHandMiddle3"];
+const CATCH_BONES = ["Spine1", "Spine2", "LeftLeg", "RightLeg"];
+/** 미트 안에서 공이 멈추는 곳(미트 자리 좌표) */
+export const MITT_POCKET = new Vector3(0, 0.055, -0.06);
+/** 손끝을 위로 두는 높이와 아래로 다 돌리는 높이(m, 모델 좌표), 다 돌린 각도 */
+const MITT_UP = 0.72;
+const MITT_DOWN = 0.25;
+const MITT_TURN = 2.4;
 /** 보정이 바꾸는 관절 */
 const AIMED = ["Spine", ...ARMS.flat()];
 /** 팔 보정이 걸리는 동작 프레임: 시작, 타격, 끝. 끝은 오른손이 배트를 놓은 뒤다 */
@@ -99,14 +112,14 @@ export function checkModel(fileName: string, scene: Object3D, animations: Animat
     if (o instanceof SkinnedMesh) for (const m of [o.material].flat()) found.add(m.name);
   });
   const clip = (name: string) => animations.find((a) => a.name === name);
-  const swing = clip("swing"), pitch = clip("pitch"), run = clip("run");
+  const swing = clip("swing"), pitch = clip("pitch"), run = clip("run"), crouch = clip("catch");
   const missing = [
     ...(swing ? [] : ["동작 swing"]),
     ...MATERIALS.filter((m) => !found.has(m)).map((m) => `재질 ${m}`),
-    ...[...BONES, ...(pitch ? PITCH_BONES : [])].filter((b) => !scene.getObjectByName(boneName(b))).map((b) => `뼈 ${b}`),
+    ...[...BONES, ...(pitch ? PITCH_BONES : []), ...(crouch ? CATCH_BONES : [])].filter((b) => !scene.getObjectByName(boneName(b))).map((b) => `뼈 ${b}`),
   ];
   if (!swing || missing.length) throw new Error(`선수 GLB에 필요한 항목이 없습니다: ${missing.join(", ")}`);
-  return { fileName, scene, swing, pitch, run, idle: clip("idle"), dejected: clip("dejected"), walk: clip("walk") };
+  return { fileName, scene, swing, pitch, run, idle: clip("idle"), dejected: clip("dejected"), walk: clip("walk"), catch: crouch };
 }
 
 export async function loadGlbModel(file: File): Promise<GlbModel> {
@@ -137,6 +150,12 @@ export function runTime(elapsed: number): number {
 
 /** 되풀이되는 동작의 시각(초). `elapsed`가 0이면 첫 자세이고 음수도 된다 */
 const looped = (elapsed: number, cycle: number) => (FIRST_FRAME + ((elapsed % cycle) + cycle) % cycle) / FPS;
+
+/** 포수의 앉은 구간을 앞뒤로 오가는 동작 시각(초). 양 끝에서 천천히 돌아선다 */
+export function crouchTime(frame: number): number {
+  const at = CROUCH_FROM + (CROUCH_LENGTH * (1 - Math.cos((Math.PI * frame) / CROUCH_LENGTH))) / 2;
+  return (FIRST_FRAME + ((at - FIRST_FRAME) % CATCH_CYCLE)) / FPS;
+}
 
 /** 다른 동작으로 넘어간 정도(0~1) */
 export function blendWeight(elapsed: number): number {
@@ -194,6 +213,13 @@ export interface BatterPlan {
   walkFrom?: number;
 }
 
+/** 손목을 옮길 곳과 손의 회전(모델 좌표) */
+interface ArmGoal {
+  arm: (typeof ARMS)[number];
+  at: Vector3;
+  turn: Quaternion;
+}
+
 type Layer = [clip: AnimationClip, time: number, weight: number];
 
 /** 장면마다 따로 움직이는 복사본. 도형은 원본과 함께 쓴다 */
@@ -205,7 +231,8 @@ export class BodyRig {
   private readonly clip: AnimationClip;
   private readonly used = new Set<AnimationClip>();
   private readonly mixer: AnimationMixer;
-  private readonly headInverse: Matrix4;
+  /** 직접 바꾸기 전 관절의 회전. mixer는 값이 그대로면 다시 쓰지 않으므로 직접 되돌린다 */
+  private readonly before = new Map<Object3D, Quaternion>();
 
   constructor(model: GlbModel, clip: AnimationClip) {
     this.root = clone(model.scene);
@@ -213,9 +240,7 @@ export class BodyRig {
       if (o instanceof Mesh) o.frustumCulled = false; // 뼈로 움직인 뒤의 크기를 three가 알지 못한다
       if (o instanceof SkinnedMesh) this.meshes.push(o);
     });
-    this.bones = Object.fromEntries([...BONES, ...PITCH_BONES].map((b) => [b, this.root.getObjectByName(boneName(b))!]));
-    const { skeleton } = this.meshes[0];
-    this.headInverse = skeleton.boneInverses[skeleton.bones.findIndex((b) => b === this.bones.Head)];
+    this.bones = Object.fromEntries([...BONES, ...PITCH_BONES, ...CATCH_BONES].map((b) => [b, this.root.getObjectByName(boneName(b))!]));
     this.mixer = new AnimationMixer(this.root);
     this.clip = clip;
     this.duration = clip.duration;
@@ -223,6 +248,7 @@ export class BodyRig {
 
   /** 동작을 무게대로 섞은 자세로 바꾼다. 무게의 합은 1이다 */
   protected blend(layers: Layer[]) {
+    for (const [bone, q] of this.before) bone.quaternion.copy(q);
     for (const [clip] of layers) this.used.add(clip);
     for (const clip of this.used) {
       const layer = layers.find(([c]) => c === clip);
@@ -230,6 +256,17 @@ export class BodyRig {
       if (layer) action.time = layer[1];
     }
     this.mixer.update(0);
+    this.root.updateMatrixWorld(true);
+  }
+
+  /** 직접 바꿀 관절의 지금 회전을 기억한다. 다음 자세를 만들 때 되돌린다 */
+  protected remember(bones: Object3D[]) {
+    for (const bone of bones) this.before.set(bone, bone.quaternion.clone());
+  }
+
+  /** 기억한 회전에서 지금 회전까지 `weight`만큼만 바꾼다 */
+  protected soften(weight: number) {
+    for (const [bone, q] of this.before) bone.quaternion.copy(q.clone().slerp(bone.quaternion, weight));
     this.root.updateMatrixWorld(true);
   }
 
@@ -242,9 +279,85 @@ export class BodyRig {
     return new Vector3().setFromMatrixPosition(this.bones[bone].matrixWorld).applyMatrix4(this.root.matrixWorld.clone().invert());
   }
 
-  /** 원본 자세(바인드) 좌표를 지금 머리 위치로 옮기는 행렬. 헬멧을 붙일 때 쓴다 */
+  /** 원본 자세(바인드) 좌표를 지금 뼈 위치로 옮기는 행렬. 헬멧과 보호대를 붙일 때 쓴다 */
+  protected follow(name: string): Matrix4 {
+    const bone = this.bones[name];
+    const { skeleton } = this.meshes[0];
+    return this.root.matrixWorld.clone().invert().multiply(bone.matrixWorld).multiply(skeleton.boneInverses[skeleton.bones.findIndex((b) => b === bone)]);
+  }
+
   protected head(): Matrix4 {
-    return this.root.matrixWorld.clone().invert().multiply(this.bones.Head.matrixWorld).multiply(this.headInverse);
+    return this.follow("Head");
+  }
+
+  /** 왼손 글러브 자리: +y 손가락 쪽, +x 엄지 쪽, -z 손바닥 쪽 */
+  protected glove(): Matrix4 {
+    const palm = this.at("LeftHandMiddle1");
+    const y = palm.clone().sub(this.at("LeftHand")).normalize();
+    const x = this.at("LeftHandIndex1").sub(this.at("LeftHandPinky1"));
+    x.addScaledVector(y, -x.dot(y)).normalize();
+    return new Matrix4().makeBasis(x, y, x.clone().cross(y)).setPosition(palm);
+  }
+
+  /** 모델 좌표에서 본 회전. 좌타는 바깥에서 좌우를 뒤집으므로 matrixWorld로 구하지 않는다 */
+  protected turn(bone: Object3D): Quaternion {
+    const q = new Quaternion();
+    for (let o: Object3D | null = bone; o && o !== this.root; o = o.parent) q.premultiply(o.quaternion);
+    return q;
+  }
+
+  private setTurn(bone: Object3D, turn: Quaternion) {
+    bone.quaternion.copy(this.turn(bone.parent!).invert().multiply(turn));
+    bone.updateMatrixWorld(true);
+  }
+
+  /** 손목을 목표로 옮기고 어깨·팔꿈치를 맞춘다. 팔꿈치는 원래 굽은 쪽으로 굽힌다 */
+  protected reach(goals: ArmGoal[]) {
+    this.lean(goals);
+    for (const { arm: [upper, lower, hand], at: target, turn } of goals) {
+      const shoulder = this.at(upper), elbow = this.at(lower), wrist = this.at(hand);
+
+      const a = elbow.distanceTo(shoulder), b = wrist.distanceTo(elbow);
+      const line = target.clone().sub(shoulder);
+      const d = Math.min(a + b - 0.001, Math.max(Math.abs(a - b) + 0.001, line.length()));
+      line.normalize();
+      const along = (a * a + d * d - b * b) / (2 * d);
+      const bend = elbow.clone().sub(shoulder);
+      bend.addScaledVector(line, -bend.dot(line)).normalize();
+      const nextElbow = shoulder.clone().addScaledVector(line, along).addScaledVector(bend, Math.sqrt(Math.max(0, a * a - along * along)));
+      const nextWrist = shoulder.clone().addScaledVector(line, d);
+
+      const swing = (bone: Object3D, from: Vector3, to: Vector3) =>
+        this.setTurn(bone, new Quaternion().setFromUnitVectors(from.normalize(), to.normalize()).multiply(this.turn(bone)));
+      swing(this.bones[upper], elbow.clone().sub(shoulder), nextElbow.clone().sub(shoulder));
+      swing(this.bones[lower], this.at(hand).sub(nextElbow), nextWrist.sub(nextElbow));
+      this.setTurn(this.bones[hand], turn);
+    }
+  }
+
+  /** 팔 길이가 모자란 만큼 허리를 굽혀 어깨를 손 쪽으로 가져간다 */
+  private lean(goals: ArmGoal[]) {
+    const spine = this.bones.Spine;
+    const start = this.turn(spine);
+    for (let i = 0; i < 8; i++) {
+      let short = 0;
+      let from = new Vector3(), to = new Vector3();
+      for (const { arm: [upper, lower, hand], at: goal } of goals) {
+        const shoulder = this.at(upper), elbow = this.at(lower);
+        const length = shoulder.distanceTo(elbow) + elbow.distanceTo(this.at(hand)) - 0.002;
+        const line = goal.clone().sub(shoulder);
+        if (line.length() - length <= short) continue;
+        short = line.length() - length;
+        from = shoulder;
+        to = shoulder.clone().addScaledVector(line.normalize(), short);
+      }
+      if (short < 0.0005) return;
+      const pivot = this.at("Spine");
+      const step = new Quaternion().setFromUnitVectors(from.sub(pivot).normalize(), to.sub(pivot).normalize());
+      const next = step.multiply(this.turn(spine));
+      const angle = start.angleTo(next);
+      this.setTurn(spine, angle > LEAN_MAX ? start.clone().slerp(next, LEAN_MAX / angle) : next);
+    }
   }
 
   /** GPU 자원만 놓는다. React가 정리한 뒤 같은 rig를 다시 쓸 수 있으므로 동작은 멈추지 않는다 */
@@ -263,13 +376,9 @@ export class PitchRig extends BodyRig {
   /** 던지는 손의 공 위치와, 왼손 글러브 자리(+y 손가락 쪽, +x 엄지 쪽)를 돌려준다 */
   pose(frame: number, release: number): { ball: Vector3; glove: Matrix4 } {
     this.play(pitchTime(frame, release, this.duration));
-    const palm = this.at("LeftHandMiddle1");
-    const y = palm.clone().sub(this.at("LeftHand")).normalize();
-    const x = this.at("LeftHandIndex1").sub(this.at("LeftHandPinky1"));
-    x.addScaledVector(y, -x.dot(y)).normalize();
     return {
       ball: this.at("RightHandMiddle1").lerp(this.at("RightHandMiddle3"), 0.5),
-      glove: new Matrix4().makeBasis(x, y, x.clone().cross(y)).setPosition(palm),
+      glove: this.glove(),
     };
   }
 }
@@ -287,9 +396,50 @@ export class RunRig extends BodyRig {
   }
 }
 
+export interface CatchPose {
+  /** 원본 자세(바인드) 좌표를 지금 위치로 옮기는 행렬 */
+  head: Matrix4;
+  /** 가슴과 배. 허리를 굽히면 따로 움직인다 */
+  chest: Matrix4;
+  belly: Matrix4;
+  shins: Matrix4[];
+  /** 미트 자리: +y 손가락 쪽, +x 엄지 쪽, -z 손바닥 쪽 */
+  mitt: Matrix4;
+}
+
+/** 손가락이 향하는 각도(라디안, 0이 위, +가 왼쪽). 낮은 공은 손끝을 내려 받는다 */
+function mittAngle(height: number): number {
+  const t = Math.min(1, Math.max(0, (MITT_UP - height) / (MITT_UP - MITT_DOWN)));
+  return t * t * (3 - 2 * t) * MITT_TURN;
+}
+
+/** 앉은 포수. 모델 좌표의 -x가 투수 쪽이고 왼손(+z 쪽)에 미트를 낀다 */
+export class CatchRig extends BodyRig {
+  constructor(model: GlbModel) {
+    if (!model.catch) throw new Error("선수 GLB에 포수 동작이 없습니다");
+    super(model, model.catch);
+  }
+
+  /** 공이 들어올 `target`(모델 좌표)에 미트를 댄다. `weight`가 0이면 원래 동작이다 */
+  pose(frame: number, target: Vector3, weight = 1): CatchPose {
+    this.play(crouchTime(frame));
+    this.remember(["Spine", ...ARMS[0]].map((name) => this.bones[name]));
+    if (weight > 0) {
+      const now = this.glove();
+      const angle = mittAngle(target.y);
+      // 손바닥은 투수를 보고, 손가락은 위(높은 공)나 왼쪽 아래(낮은 공)를 본다
+      const y = new Vector3(0, Math.cos(angle), Math.sin(angle)), z = new Vector3(1, 0, 0);
+      const wanted = new Matrix4().makeBasis(y.clone().cross(z), y, z);
+      const rotation = new Quaternion().setFromRotationMatrix(wanted).multiply(new Quaternion().setFromRotationMatrix(now).invert());
+      const offset = MITT_POCKET.clone().applyMatrix4(now).sub(this.at("LeftHand")).applyQuaternion(rotation);
+      this.reach([{ arm: ARMS[0], at: target.clone().sub(offset), turn: rotation.multiply(this.turn(this.bones.LeftHand)) }]);
+      if (weight < 1) this.soften(weight);
+    }
+    return { head: this.head(), chest: this.follow("Spine2"), belly: this.follow("Spine1"), shins: [this.follow("LeftLeg"), this.follow("RightLeg")], mitt: this.glove() };
+  }
+}
+
 export class SwingRig extends BodyRig {
-  /** 직접 바꾸기 전 관절의 회전. mixer는 값이 그대로면 다시 쓰지 않으므로 직접 되돌린다 */
-  private readonly before = new Map<Object3D, Quaternion>();
   /** 배트를 쥔 왼손 손가락의 회전. 배트가 없는 동작에서도 손을 쥐게 한다 */
   private readonly grip = new Map<Object3D, Quaternion>();
 
@@ -326,9 +476,8 @@ export class SwingRig extends BodyRig {
 
   /** 자세를 바꾸고 배트·머리 위치를 모델 좌표로 돌려준다. 같은 프레임이면 언제나 같은 값이다 */
   pose(frame: number, arrive: number, aim?: Aim, plan: BatterPlan = {}): SwingPose {
-    for (const [bone, q] of this.before) bone.quaternion.copy(q);
     this.blend(this.layers(frame, arrive, plan));
-    for (const bone of [...AIMED.map((name) => this.bones[name]), ...this.grip.keys()]) this.before.set(bone, bone.quaternion.clone());
+    this.remember([...AIMED.map((name) => this.bones[name]), ...this.grip.keys()]);
     if (plan.dejectedFrom !== undefined || plan.walkFrom !== undefined) {
       for (const [bone, q] of this.grip) bone.quaternion.copy(q);
       this.bones.LeftHand.updateMatrixWorld(true);
@@ -338,73 +487,17 @@ export class SwingRig extends BodyRig {
     return this.read();
   }
 
-  /** 모델 좌표에서 본 회전. 좌타는 바깥에서 좌우를 뒤집으므로 matrixWorld로 구하지 않는다 */
-  private turn(bone: Object3D): Quaternion {
-    const q = new Quaternion();
-    for (let o: Object3D | null = bone; o && o !== this.root; o = o.parent) q.premultiply(o.quaternion);
-    return q;
-  }
-
-  private setTurn(bone: Object3D, turn: Quaternion) {
-    bone.quaternion.copy(this.turn(bone.parent!).invert().multiply(turn));
-    bone.updateMatrixWorld(true);
-  }
-
-  /** 두 손을 배트와 함께 옮기고 어깨·팔꿈치를 맞춘다. 팔꿈치는 원래 굽은 쪽으로 굽힌다 */
+  /** 두 손을 배트와 함께 옮긴다 */
   private moveArms(aim: Aim, weight: number) {
     const { knob } = this.read();
     const rotation = new Quaternion().slerp(aim.rotation, weight);
     const shift = aim.shift.clone().multiplyScalar(weight);
-    const goals = ARMS.map(([, , hand]) => ({
-      turn: rotation.clone().multiply(this.turn(this.bones[hand])),
-      at: this.at(hand).sub(knob).applyQuaternion(rotation).add(knob).add(shift),
+    const goals = ARMS.map((arm) => ({
+      arm,
+      turn: rotation.clone().multiply(this.turn(this.bones[arm[2]])),
+      at: this.at(arm[2]).sub(knob).applyQuaternion(rotation).add(knob).add(shift),
     }));
-    this.lean(goals.map((g) => g.at));
-    ARMS.forEach(([upper, lower, hand], i) => {
-      const shoulder = this.at(upper), elbow = this.at(lower), wrist = this.at(hand);
-      const target = goals[i].at;
-
-      const a = elbow.distanceTo(shoulder), b = wrist.distanceTo(elbow);
-      const line = target.clone().sub(shoulder);
-      const d = Math.min(a + b - 0.001, Math.max(Math.abs(a - b) + 0.001, line.length()));
-      line.normalize();
-      const along = (a * a + d * d - b * b) / (2 * d);
-      const bend = elbow.clone().sub(shoulder);
-      bend.addScaledVector(line, -bend.dot(line)).normalize();
-      const nextElbow = shoulder.clone().addScaledVector(line, along).addScaledVector(bend, Math.sqrt(Math.max(0, a * a - along * along)));
-      const nextWrist = shoulder.clone().addScaledVector(line, d);
-
-      const swing = (bone: Object3D, from: Vector3, to: Vector3) =>
-        this.setTurn(bone, new Quaternion().setFromUnitVectors(from.normalize(), to.normalize()).multiply(this.turn(bone)));
-      swing(this.bones[upper], elbow.clone().sub(shoulder), nextElbow.clone().sub(shoulder));
-      swing(this.bones[lower], this.at(hand).sub(nextElbow), nextWrist.sub(nextElbow));
-      this.setTurn(this.bones[hand], goals[i].turn);
-    });
-  }
-
-  /** 팔 길이가 모자란 만큼 허리를 굽혀 어깨를 손 쪽으로 가져간다 */
-  private lean(hands: Vector3[]) {
-    const spine = this.bones.Spine;
-    const start = this.turn(spine);
-    for (let i = 0; i < 8; i++) {
-      let short = 0;
-      let from = new Vector3(), to = new Vector3();
-      ARMS.forEach(([upper, lower, hand], side) => {
-        const shoulder = this.at(upper), elbow = this.at(lower);
-        const length = shoulder.distanceTo(elbow) + elbow.distanceTo(this.at(hand)) - 0.002;
-        const line = hands[side].clone().sub(shoulder);
-        if (line.length() - length <= short) return;
-        short = line.length() - length;
-        from = shoulder;
-        to = shoulder.clone().addScaledVector(line.normalize(), short);
-      });
-      if (short < 0.0005) return;
-      const pivot = this.at("Spine");
-      const step = new Quaternion().setFromUnitVectors(from.sub(pivot).normalize(), to.sub(pivot).normalize());
-      const next = step.multiply(this.turn(spine));
-      const angle = start.angleTo(next);
-      this.setTurn(spine, angle > LEAN_MAX ? start.clone().slerp(next, LEAN_MAX / angle) : next);
-    }
+    this.reach(goals);
   }
 
   private read(): SwingPose {

@@ -3,6 +3,7 @@
 import { useEffect, useMemo } from "react";
 import { Matrix4, MeshPhysicalMaterial, MeshStandardMaterial, Quaternion, Vector3 } from "three";
 import type { Material } from "three";
+import type { ReactNode } from "react";
 import type { Uniform } from "./Figure.tsx";
 import type { BodyRig } from "./glbModel.ts";
 import { Helmet } from "./Head.tsx";
@@ -42,11 +43,20 @@ export function useBody(rig: BodyRig, uniform: Uniform, cap: boolean) {
   }, [rig, made, cap]);
 }
 
-/** head는 원본 자세 좌표를 지금 머리로 옮기는 행렬이다 */
-export function HeadHelmet({ head, color }: { head: Matrix4; color: string }) {
+/** 행렬이 가리키는 자리에 물건을 붙인다 */
+export function Attached({ at, children }: { at: Matrix4; children: ReactNode }) {
   const position = new Vector3(), quaternion = new Quaternion(), scale = new Vector3();
-  head.clone().multiply(HELMET).decompose(position, quaternion, scale);
-  return <group position={position} quaternion={quaternion} scale={scale}><Helmet color={color} /></group>;
+  at.decompose(position, quaternion, scale);
+  return <group position={position} quaternion={quaternion} scale={scale}>{children}</group>;
+}
+
+/** 머리에 쓰는 것. head는 원본 자세 좌표를 지금 머리로 옮기는 행렬이다. 안에서는 얼굴이 -z를 본다 */
+export function OnHead({ head, children }: { head: Matrix4; children: ReactNode }) {
+  return <Attached at={head.clone().multiply(HELMET)}>{children}</Attached>;
+}
+
+export function HeadHelmet({ head, color }: { head: Matrix4; color: string }) {
+  return <OnHead head={head}><Helmet color={color} /></OnHead>;
 }
 
 /** 주광 그림자가 닿지 않는 곳의 바닥 그림자 */
