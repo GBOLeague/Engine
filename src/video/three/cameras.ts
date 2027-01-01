@@ -2,7 +2,8 @@
 
 import { interpolate } from "remotion";
 import { Vector3 } from "three";
-import { ARRIVE, CONTACT_CUT, LANDING, RELEASE, RUN_CUT } from "./scenes.ts";
+import { boardPosition } from "./Scoreboard.tsx";
+import { ARRIVE, BOARD_CUT, CONTACT_CUT, LANDING, RELEASE, RUN_CUT } from "./scenes.ts";
 
 export interface Shot {
   position: Vector3;
@@ -17,6 +18,8 @@ export interface ShotInput {
   ball: (frame: number) => Vector3;
   /** 타자주자의 바닥 위치 */
   runner: (frame: number) => Vector3;
+  /** 담장 크기 비율 */
+  fenceScale: number;
 }
 
 const clamp = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
@@ -110,6 +113,16 @@ function homeRun(input: ShotInput): Shot {
       // 위쪽 글자에 가리지 않게 머리 위를 겨눈다
       target: runner.clone().add(new Vector3(0, 1.4, 0)),
       fov: 34,
+    };
+  }
+  if (frame >= BOARD_CUT) {
+    const board = new Vector3(...boardPosition(input.fenceScale));
+    const t = ease(frame, BOARD_CUT, RUN_CUT);
+    return {
+      position: board.clone().add(new Vector3(-batSide * 8, -4, 58 - 8 * t)),
+      // 위쪽 글자에 가리지 않게 전광판을 화면 아래쪽에 둔다
+      target: board.clone().add(new Vector3(0, 3.5, 0)),
+      fov: 30,
     };
   }
   const inward = landing.clone().setY(0).normalize();

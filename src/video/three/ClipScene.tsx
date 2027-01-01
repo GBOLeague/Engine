@@ -9,7 +9,8 @@ import { Vector3 } from "three";
 import type { PerspectiveCamera } from "three";
 import { Batter } from "./Batter.tsx";
 import { CAMERAS, INTRO } from "./cameras.ts";
-import type { Clip } from "./clip.ts";
+import type { Clip, ClipKind } from "./clip.ts";
+import { Crowd } from "./Crowd.tsx";
 import { Figure, poseAt } from "./Figure.tsx";
 import type { Uniform, V } from "./Figure.tsx";
 import { GlbBatter, PLATE_Z } from "./GlbBatter.tsx";
@@ -21,6 +22,7 @@ import type { Ground } from "./ground.ts";
 import { Lights, Shadowed } from "./look.tsx";
 import { jogPose, READY, STAND } from "./motions.ts";
 import { Overlay } from "./Overlay.tsx";
+import { Scoreboard } from "./Scoreboard.tsx";
 import { ARRIVE, buildScene, CATCHER_Z, LANDING, RELEASE, useActionFrame } from "./scenes.ts";
 import type { SceneSpec } from "./scenes.ts";
 import { BASE_M, fenceRadius, MOUND_M, polar, Stadium } from "./Stadium.tsx";
@@ -47,7 +49,7 @@ const FIELDERS: Array<[number, number]> = [[33, 31], [14, 38], [-14, 38], [-33, 
 function Camera({ clip, scene }: { clip: Clip; scene: SceneSpec }) {
   const frame = useActionFrame(clip.kind);
   const camera = useThree((s) => s.camera) as PerspectiveCamera;
-  const shot = CAMERAS[scene.camera]({ frame, batSide: clip.batter.hand === "R" ? 1 : -1, ball: scene.ball, runner: scene.runner });
+  const shot = CAMERAS[scene.camera]({ frame, batSide: clip.batter.hand === "R" ? 1 : -1, ball: scene.ball, runner: scene.runner, fenceScale: scene.fenceScale });
   camera.position.copy(shot.position);
   camera.fov = shot.fov;
   camera.near = 0.1;
@@ -55,6 +57,18 @@ function Camera({ clip, scene }: { clip: Clip; scene: SceneSpec }) {
   camera.lookAt(shot.target);
   camera.updateProjectionMatrix();
   return null;
+}
+
+/** 점수에 따라 바뀌는 구장 요소: 관중과 전광판 */
+function Stands({ clip, scene }: { clip: Clip; scene: SceneSpec }) {
+  const frame = useActionFrame(clip.kind);
+  const homeRun = clip.kind === "HOME_RUN";
+  return (
+    <>
+      <Crowd scale={scene.fenceScale} frame={frame} cheerFrom={homeRun ? LANDING - 6 : undefined} home={clip.battingSide === "home"} />
+      <Scoreboard clip={clip} scale={scene.fenceScale} scored={frame >= (homeRun ? LANDING : ARRIVE + 40)} />
+    </>
+  );
 }
 
 function Actors({ clip, scene, glb }: { clip: Clip; scene: SceneSpec; glb?: GlbModel }) {
@@ -172,6 +186,7 @@ export function ClipScene({ clip, glb, ground }: { clip: Clip; glb?: GlbModel; g
         <Lights batSide={clip.batter.hand === "R" ? 1 : -1} />
         <Camera clip={clip} scene={scene} />
         <Stadium scale={scene.fenceScale} ground={ground} />
+        <Stands clip={clip} scene={scene} />
         <Actors clip={clip} scene={scene} glb={glb} />
       </ThreeCanvas>
       <Overlay clip={clip} />

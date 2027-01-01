@@ -18,8 +18,9 @@ export const RELEASE = 60;
 /** 공이 홈플레이트에 닿는 프레임. 실제(약 0.45초)보다 조금 느리게 보여 준다 */
 export const ARRIVE = 78;
 export const LANDING = 210;
-/** 홈런이 담장을 넘은 뒤 주자를 보여 주는 컷이 시작되는 프레임 */
-export const RUN_CUT = LANDING + 54;
+/** 홈런이 담장을 넘은 뒤 전광판을 보여 주고, 이어서 주자를 보여 준다 */
+export const BOARD_CUT = LANDING + 26;
+export const RUN_CUT = LANDING + 62;
 
 export const DURATION: Record<ClipKind, number> = {
   BALL: 150, CALLED_STRIKE: 150, SWING_MISS: 150, FOUL: 180, STRIKEOUT: 210, WALK: 210, HOME_RUN: 360,
