@@ -9,11 +9,12 @@ import { Vector3 } from "three";
 import type { PerspectiveCamera } from "three";
 import { Batter } from "./Batter.tsx";
 import { CAMERAS, INTRO } from "./cameras.ts";
-import type { Clip, ClipKind } from "./clip.ts";
+import type { Clip } from "./clip.ts";
 import { Crowd } from "./Crowd.tsx";
 import { Figure, poseAt } from "./Figure.tsx";
 import type { Uniform, V } from "./Figure.tsx";
 import { GlbBatter, PLATE_Z } from "./GlbBatter.tsx";
+import { GlbCatcher } from "./GlbCatcher.tsx";
 import { ballInHand, GlbPitcher } from "./GlbPitcher.tsx";
 import { GlbRunner } from "./GlbRunner.tsx";
 import { hasBatterMotion, missTarget, RUN_SPEED } from "./glbModel.ts";
@@ -110,7 +111,9 @@ function Actors({ clip, scene, glb }: { clip: Clip; scene: SceneSpec; glb?: GlbM
         </group>
       </group>
       <group position={[0, 0, CATCHER_Z]}>
-        <Figure pose={poseAt(frame, scene.catcher)} uniform={defense} glove="mitt" gear="catcher" />
+        {glb?.catch
+          ? <GlbCatcher model={glb} frame={frame} mitt={scene.mitt} release={RELEASE} arrive={ARRIVE} caught={!clip.ball} uniform={defense} />
+          : <Figure pose={poseAt(frame, scene.catcher)} uniform={defense} glove="mitt" gear="catcher" />}
       </group>
 
       {running && !(batterGlb && clip.kind === "WALK") ? (
@@ -169,7 +172,7 @@ function Actors({ clip, scene, glb }: { clip: Clip; scene: SceneSpec; glb?: GlbM
   );
 }
 
-/** glb를 주면 투수, 타자, 홈런 주자에 외부 모델을 쓴다. 없는 동작은 도형 선수다. ground를 주면 바닥에 결을 입힌다 */
+/** glb를 주면 투수, 포수, 타자, 홈런 주자에 외부 모델을 쓴다. 없는 동작은 도형 선수다. ground를 주면 바닥에 결을 입힌다 */
 export function ClipScene({ clip, glb, ground }: { clip: Clip; glb?: GlbModel; ground?: Ground }) {
   const inHand = useMemo(() => {
     if (!glb?.pitch) return undefined;

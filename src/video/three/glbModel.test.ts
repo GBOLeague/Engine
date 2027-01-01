@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  AnimationClip, Bone, BufferGeometry, Group, MeshStandardMaterial, Quaternion, QuaternionKeyframeTrack, Skeleton, SkinnedMesh, Vector3,
+  AnimationClip, Bone, BufferGeometry, Group, Matrix4, MeshStandardMaterial, Quaternion, QuaternionKeyframeTrack, Skeleton, SkinnedMesh, Vector3,
 } from "three";
 import { CLIP_KINDS } from "./clip.ts";
 import {
-  aimWeight, BLEND, blendWeight, checkModel, CONTACT_FRAME, hasBatterMotion, missingMotions, missTarget, WALK_SPEED, walkDistance,
+  aimWeight, BLEND, CatchRig, crouchTime, MITT_POCKET, blendWeight, checkModel, CONTACT_FRAME, hasBatterMotion, missingMotions, missTarget, WALK_SPEED, walkDistance,
   MODEL_SCALE, PitchRig, pitchTime, RELEASE_FRAME, RUN_SPEED, RunRig, runTime, swingTime, SwingRig,
 } from "./glbModel.ts";
 
@@ -14,6 +14,7 @@ const ARRIVE = 78;
 /** 타격 순간과 비슷하게 두 손을 앞(-z)으로 뻗은 간이 골격. 관절 위치는 모델 좌표다 */
 const JOINTS: Array<[name: string, parent: string | null, at: [number, number, number]]> = [
   ["Spine", null, [0, 0.9, 0]],
+  ["Spine1", "Spine", [0, 1.05, -0.02]], ["Spine2", "Spine1", [0, 1.2, -0.05]], ["LeftLeg", "Spine", [-0.15, 0.4, 0]], ["RightLeg", "Spine", [0.15, 0.4, 0]],
   ["Head", "Spine", [0, 1.45, -0.1]],
   ["LeftArm", "Spine", [-0.12, 1.25, -0.2]], ["LeftForeArm", "LeftArm", [-0.28, 1.08, -0.32]], ["LeftHand", "LeftForeArm", [-0.2, 0.96, -0.5]],
   ["LeftHandIndex1", "LeftHand", [-0.2, 0.95, -0.59]], ["LeftHandPinky1", "LeftHand", [-0.2, 0.97, -0.52]],
@@ -191,8 +192,34 @@ test("GLB 타자는 파일에 필요한 동작이 있는 장면에만 쓴다", (
   const clips = (names: string[]) => names.map((n) => new AnimationClip(n, 1, []));
   const old = checkModel("batter.glb", fakeScene(ALL), clips(["swing"]));
   assert.deepEqual(CLIP_KINDS.filter((k) => hasBatterMotion(old, k)), ["SWING_MISS", "FOUL", "HOME_RUN"]);
-  assert.deepEqual(missingMotions(old), ["투구", "달리기", "대기", "삼진 뒤", "걷기"]);
-  const all = checkModel("player.glb", fakeScene(ALL), clips(["swing", "pitch", "run", "idle", "dejected", "walk"]).slice(0));
+  assert.deepEqual(missingMotions(old), ["투구", "달리기", "대기", "삼진 뒤", "걷기", "포수"]);
+  const all = checkModel("player.glb", fakeScene(ALL), clips(["swing", "pitch", "run", "idle", "dejected", "walk", "catch"]));
   assert.ok(CLIP_KINDS.every((k) => hasBatterMotion(all, k)));
   assert.deepEqual(missingMotions(all), []);
+});
+
+test("GLB 포수: 앉은 구간만 쓰고, 프레임 사이가 튀지 않는다", () => {
+  const cycle = 275;
+  for (let f = 0; f < 400; f++) {
+    const at = crouchTime(f) * 30;
+    assert.ok(at <= 30 || at >= 220, `프레임 ${f}: ${at}`); // 31~219는 일어나서 던지는 구간
+    const step = Math.abs(crouchTime(f + 1) * 30 - at);
+    assert.ok(Math.min(step, cycle - step) < 1.7);
+  }
+});
+
+test("GLB 포수: 미트 주머니가 공에 맞고, 손바닥은 투수를 보며, 되감아도 같다", () => {
+  const rig = new CatchRig(checkModel("a.glb", fakeScene(ALL), [armClip("swing", 118, 0, 0), armClip("catch", 276, 0, 0.3)]));
+  const pocket = (m: { mitt: Matrix4 }) => MITT_POCKET.clone().applyMatrix4(m.mitt);
+  for (const [y, z] of [[1.1, -0.2], [0.75, 0], [0.9, 0.1]]) {
+    const target = new Vector3(-0.35, y, z);
+    const pose = rig.pose(78, target);
+    assert.ok(pocket(pose).distanceTo(target) < 0.005, `높이 ${y}: ${pocket(pose).distanceTo(target)}`);
+    assert.ok(new Vector3(0, 0, -1).transformDirection(pose.mitt).x < -0.99);
+    rig.pose(200, new Vector3(-0.2, 0.9, 0.1), 0.4);
+    assert.ok(pocket(rig.pose(78, target)).distanceTo(pocket(pose)) < 1e-9);
+  }
+  // 세기가 0이면 원래 동작이다
+  const free = pocket(rig.pose(78, new Vector3(-0.35, 1.1, 0), 0));
+  assert.ok(free.distanceTo(pocket(rig.pose(78, new Vector3(-0.35, 0.8, 0), 0))) < 1e-9);
 });

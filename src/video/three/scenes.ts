@@ -69,6 +69,8 @@ export interface SceneSpec {
   pitcher: Array<[number, Pose]>;
   batter: Array<[number, BatterPose]>;
   catcher: Array<[number, Pose]>;
+  /** 공이 미트에 들어오는 곳(포수 기준 좌표) */
+  mitt: V;
   /** 타자가 1루로 뛰기 시작하는 프레임 */
   runFrom?: number;
   /** 타자주자의 바닥 위치. 1루로 곧장 간다 */
@@ -152,6 +154,7 @@ export function buildScene(clip: Clip, { inHand, runSpeed }: MotionFit = {}): Sc
     frames,
     camera: CAMERA[clip.kind],
     pitcher, batter, catcher,
+    mitt: local,
     runFrom, runner,
     fenceScale,
     ball: (frame) => {

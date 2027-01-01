@@ -76,7 +76,7 @@ export default function VideoLab() {
     return function GlbClipScene({ clip }: { clip: Clip }) { return <ClipScene clip={clip} glb={glb} ground={ground} />; };
   }, [glb, ground]);
   /** 파일에 든 동작으로 그릴 수 있는 선수가 있는 장면만 비교한다 */
-  const comparing = kind !== "sample" && !!GlbScene && !!glb && (hasBatterMotion(glb, kind) || !!glb.pitch);
+  const comparing = kind !== "sample" && !!GlbScene && !!glb && (hasBatterMotion(glb, kind) || !!glb.pitch || !!glb.catch);
   const renderGlb = comparing && useGlb;
 
   // 무엇을 렌더링할지. 미리보기와 렌더러가 같은 값을 쓴다
@@ -259,7 +259,7 @@ export default function VideoLab() {
               <option value="glb">GLB 선수 렌더링</option>
             </select>
           )}
-          <span className="text-neutral-500">파일은 이 브라우저에만 저장하고 서버로 보내지 않습니다. 투수와 타자에 씁니다.{glb && missingMotions(glb).length > 0 && ` 저장된 파일에 ${missingMotions(glb).join("·")} 동작이 없어 그 동작이 필요한 부분은 도형 선수로 그립니다.`}</span>
+          <span className="text-neutral-500">파일은 이 브라우저에만 저장하고 서버로 보내지 않습니다. 투수·포수·타자에 씁니다.{glb && missingMotions(glb).length > 0 && ` 저장된 파일에 ${missingMotions(glb).join("·")} 동작이 없어 그 동작이 필요한 부분은 도형 선수로 그립니다.`}</span>
         </div>
       )}
       {game.error && <p role="alert" className="text-sm text-red-700">{game.error}</p>}
